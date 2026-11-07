@@ -1,0 +1,40 @@
+# Private Alpha Lab — ignore rules
+# Never commit secrets, local data, or build artifacts.
+
+# environment / secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# runtime data (databases, backups, logs, exports)
+var/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.db
+
+# python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+
+# editors / OS
+.vscode/
+.idea/
+.DS_Store
+
+# agent scratch/memory (belongs to the host workspace, not this repo)
+.openhands/
+.agent_tmp/
