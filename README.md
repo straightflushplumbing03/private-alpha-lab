@@ -76,9 +76,14 @@ python -m pal.cli fetch --adapter A --symbol S --interval I --start D --end D
 python -m pal.cli campaign --dataset N       # run all strategies + generated combinations
 python -m pal.cli experiment --dataset N --strategy KEY
 python -m pal.cli patterns --dataset N       # single-feature vs combination search
-python -m pal.cli paper --dataset N --strategy KEY
+python -m pal.cli paper --dataset N --strategy KEY     # historical replay
+python -m pal.cli forward --dataset N --strategy KEY   # forward observation (hypothetical)
+python -m pal.cli history                    # experiment counts + full search history
+python -m pal.cli invalidate --run-id R --reason "..." # invalidate (keeps the record)
+python -m pal.cli budget                     # provider spend and caps
 python -m pal.cli rank                       # rank all stored experiments
-python -m pal.cli backup --keep 10
+python -m pal.cli backup --keep 10           # snapshot + integrity verification
+python -m pal.cli verify                     # platform readiness report
 python -m pal.cli seed                       # load demo datasets
 python -m pal.cli serve                      # run the dashboard
 ```
@@ -104,6 +109,7 @@ test hypotheses like these honestly, not to assume they work.
 - [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) — running, configuring and operating the platform
 - [`docs/SECURITY.md`](docs/SECURITY.md) — security model and the no-live-trading guarantee
 - [`docs/DATA.md`](docs/DATA.md) — data sources, provenance and licensing limits
+- [`docs/HARDENING.md`](docs/HARDENING.md) — hardening pass: what changed, what is verified, what is not
 
 ## Configuration
 

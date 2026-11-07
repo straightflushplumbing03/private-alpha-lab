@@ -21,17 +21,17 @@ import json
 import sys
 
 from pal.api.services import ResearchService
-from pal.config import guard_live_trading, load_settings
+from pal.config import assert_research_only, load_settings
 from pal.data.service import MarketDataService
 from pal.db import Database
 from pal.db.backup import backup as db_backup
-from pal.db.backup import list_backups
+from pal.db.backup import list_backups, verify_latest
 from pal.security.auth import AuthService
 
 
 def _db() -> Database:
     settings = load_settings()
-    guard_live_trading(settings)
+    assert_research_only()
     settings.ensure_dirs()
     db = Database(settings.resolved_db_path)
     db.initialize()
@@ -40,7 +40,7 @@ def _db() -> Database:
 
 def cmd_init(args) -> int:
     settings = load_settings()
-    guard_live_trading(settings)
+    assert_research_only()
     settings.ensure_dirs()
     db = Database(settings.resolved_db_path)
     db.initialize()
@@ -89,6 +89,9 @@ def cmd_campaign(args) -> int:
                            include_generated=not args.no_generated,
                            quantile=args.quantile)
     for r in out["results"]:
+        if r.get("status") == "failed":
+            print(f"{r['strategy_key'][:42]:42s} {'failed':14s} {r.get('error', '')[:60]}")
+            continue
         m = r["in_sample"]
         oos = r["out_of_sample"]
         print(f"{r['strategy_key'][:42]:42s} {r['status']:14s} "
@@ -96,6 +99,7 @@ def cmd_campaign(args) -> int:
               f"exp={m['expectancy']:+.4f} dsr={r['deflated']['dsr']:.3f}")
     print(f"\n{out['n_candidates']} candidates evaluated; all records stored.")
     return 0
+
 
 
 def cmd_experiment(args) -> int:
@@ -145,6 +149,49 @@ def cmd_rank(args) -> int:
     return 0
 
 
+def cmd_forward(args) -> int:
+    db = _db()
+    svc = ResearchService(db)
+    out = svc.run_forward_observation(dataset_id=args.dataset, strategy_key=args.strategy)
+    print(json.dumps({"run_id": out["run_id"], "mode": out["mode"],
+                      "label": out["label"],
+                      "hypothetical_pnl": out["hypothetical_pnl"],
+                      "signals": len(out["observations"])}, indent=2))
+    return 0
+
+
+def cmd_history(args) -> int:
+    db = _db()
+    svc = ResearchService(db)
+    counts = svc.experiments.counts()
+    print("experiment counts:", json.dumps(counts, indent=2))
+    print("search history (strategy, version, status, n):")
+    for row in svc.search_history():
+        print(f"  {row['strategy_key'][:40]:40s} v{row['strategy_version']:<3d} "
+              f"{row['status']:12s} n={row['n']}")
+    return 0
+
+
+def cmd_invalidate(args) -> int:
+    db = _db()
+    svc = ResearchService(db)
+    try:
+        out = svc.invalidate_experiment(args.run_id, args.reason)
+    except KeyError:
+        print("experiment not found", file=sys.stderr)
+        return 1
+    print(json.dumps(out, indent=2))
+    return 0
+
+
+def cmd_budget(args) -> int:
+    db = _db()
+    svc = ResearchService(db)
+    print(json.dumps(svc.provider_budget(), indent=2))
+    return 0
+
+
+
 def cmd_backup(args) -> int:
     settings = load_settings()
     db = Database(settings.resolved_db_path)
@@ -155,7 +202,28 @@ def cmd_backup(args) -> int:
     print(f"backup written: {path}")
     for b in list_backups(settings.backups_dir):
         print(f"  {b['path']} ({b['size']} bytes, {b['modified']})")
+    check = verify_latest(settings.backups_dir)
+    print(f"verify: {'OK' if check['ok'] else 'FAILED'} "
+          f"{check.get('integrity', check.get('error', ''))}")
+    return 0 if check["ok"] else 1
+
+
+def cmd_verify(args) -> int:
+    """Report platform readiness without claiming anything untested."""
+    db = _db()
+    svc = ResearchService(db)
+    report = {
+        "research_only_guard": "passed (assert_research_only() did not abort)",
+        "live_trading": False,
+        "datasets": len(svc.data.list_datasets()),
+        "experiments": svc.experiments.counts(),
+        "provider_budget": svc.provider_budget(),
+        "universe_note": svc.universe_note(),
+        "backup": verify_latest(load_settings().backups_dir),
+    }
+    print(json.dumps(report, indent=2))
     return 0
+
 
 
 def cmd_seed(args) -> int:
@@ -179,7 +247,7 @@ def cmd_serve(args) -> int:
     from pal.api.app import create_app
 
     settings = load_settings()
-    guard_live_trading(settings)
+    assert_research_only()
     settings.ensure_dirs()
     db = Database(settings.resolved_db_path)
     db.initialize()
@@ -236,6 +304,22 @@ def build_parser() -> argparse.ArgumentParser:
     pt.add_argument("--strategy", required=True)
     pt.set_defaults(func=cmd_paper)
 
+    fw = sub.add_parser("forward", help="run a forward paper observation")
+    fw.add_argument("--dataset", type=int, required=True)
+    fw.add_argument("--strategy", required=True)
+    fw.set_defaults(func=cmd_forward)
+
+    hi = sub.add_parser("history", help="show experiment counts and search history")
+    hi.set_defaults(func=cmd_history)
+
+    iv = sub.add_parser("invalidate", help="invalidate an experiment (keeps the record)")
+    iv.add_argument("--run-id", required=True)
+    iv.add_argument("--reason", required=True)
+    iv.set_defaults(func=cmd_invalidate)
+
+    bg = sub.add_parser("budget", help="show provider spend and caps")
+    bg.set_defaults(func=cmd_budget)
+
     r = sub.add_parser("rank", help="rank stored experiments")
     r.add_argument("--limit", type=int, default=25)
     r.set_defaults(func=cmd_rank)
@@ -243,6 +327,8 @@ def build_parser() -> argparse.ArgumentParser:
     b = sub.add_parser("backup", help="back up the database")
     b.add_argument("--keep", type=int, default=10)
     b.set_defaults(func=cmd_backup)
+
+    sub.add_parser("verify", help="report platform readiness").set_defaults(func=cmd_verify)
 
     sub.add_parser("seed", help="load demo datasets").set_defaults(func=cmd_seed)
     sub.add_parser("serve", help="run the dashboard server").set_defaults(func=cmd_serve)

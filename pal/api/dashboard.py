@@ -13,10 +13,13 @@ from __future__ import annotations
 
 import json
 
+from pal.data.budget import ProviderBudget
 from pal.data.service import MarketDataService
+from pal.data.universe import Universe
 from pal.db import Database
 from pal.experiments.store import ExperimentStore
-from pal.paper.simulator import PaperTrader
+from pal.paper.forward import ForwardObserver
+from pal.paper.simulator import PaperTrader, portfolio_exposure
 from pal.ranking import rank_experiments, validated
 
 UNIVERSES = {
@@ -48,6 +51,9 @@ class DashboardService:
         self.data = MarketDataService(db)
         self.experiments = ExperimentStore(db)
         self.paper = PaperTrader(db)
+        self.forward = ForwardObserver(db)
+        self.universe = Universe(db)
+        self.budget = ProviderBudget(db=db)
 
     def market_overview(self) -> dict:
         rows = self.db.query(
@@ -125,7 +131,23 @@ class DashboardService:
     def paper_performance(self) -> dict:
         perf = self.paper.performance()
         runs = self.paper.list_runs(limit=25)
-        return {"summary": perf, "recent_runs": runs}
+        details = []
+        for r in runs:
+            d = self.paper.run_detail(r["run_id"])
+            if d:
+                details.append(d)
+        return {
+            "summary": perf,
+            "recent_runs": runs,
+            "exposure": portfolio_exposure(details),
+            "forward_observations": self.forward.list_observations(),
+            "mode_note": (
+                "Historical replay simulates fills against recorded bars. "
+                "Forward observations are hypothetical signals from a feed. "
+                "Neither places a real order."
+            ),
+        }
+
 
     def risk_monitoring(self) -> dict:
         exps = self.experiments.list(limit=1000)
@@ -156,6 +178,8 @@ class DashboardService:
             "connections": self.data.connection_status(),
             "coverage": self.data.coverage_summary(),
             "datasets": self.data.list_datasets()[:50],
+            "provider_budget": self.budget.usage_report(),
+            "universe_note": self.universe.coverage_note(),
         }
 
     def full_snapshot(self) -> dict:
@@ -167,4 +191,6 @@ class DashboardService:
             "paper_trading": self.paper_performance(),
             "risk": self.risk_monitoring(),
             "data_status": self.data_status(),
+            "search_history": self.experiments.search_history(),
         }
+

@@ -6,7 +6,9 @@ and the command line cannot drift apart.
 from __future__ import annotations
 
 from pal.backtest.costs import EQUITY_DEFAULT, FUTURES_DEFAULT, CostModel
+from pal.data.budget import ProviderBudget
 from pal.data.service import MarketDataService
+from pal.data.universe import Universe
 from pal.db import Database
 from pal.discovery.engine import DiscoveryEngine, generate_combination_candidates
 from pal.discovery.patterns import (
@@ -15,9 +17,10 @@ from pal.discovery.patterns import (
     discover_single_features,
 )
 from pal.experiments.store import ExperimentStore
-from pal.paper.simulator import PaperExecution, PaperTrader
+from pal.paper.forward import ForwardObserver
+from pal.paper.simulator import PaperExecution, PaperTrader, portfolio_exposure
 from pal.ranking import rank_experiments, validated
-from pal.strategies.library import library as strategy_library
+from pal.strategies.library import by_asset_class, library as strategy_library
 from pal.strategies.registry import StrategyRegistry
 from pal.strategies.spec import StrategySpec
 
@@ -34,17 +37,28 @@ class ResearchService:
         self.registry = StrategyRegistry(db)
         self.discovery = DiscoveryEngine(db, store=self.experiments, registry=self.registry)
         self.paper = PaperTrader(db)
+        self.forward = ForwardObserver(db)
+        self.universe = Universe(db)
+        self.budget = ProviderBudget(db=db)
 
     # -- data ------------------------------------------------------------
     def fetch_dataset(self, *, adapter: str, symbol: str, interval: str,
-                      start: str, end: str, name: str | None = None) -> dict:
+                      start: str, end: str, name: str | None = None,
+                      est_cost_usd: float = 0.0) -> dict:
         dataset_id, md = self.data.fetch_and_store(
-            adapter, symbol, interval=interval, start=start, end=end, dataset_name=name)
+            adapter, symbol, interval=interval, start=start, end=end,
+            dataset_name=name, est_cost_usd=est_cost_usd)
         return {
             "dataset_id": dataset_id,
             "provenance": md.provenance.to_dict(),
             "quality": md.extras.get("quality", {}),
         }
+
+    def provider_budget(self) -> dict:
+        return self.budget.usage_report()
+
+    def universe_note(self) -> str:
+        return self.universe.coverage_note()
 
     # -- strategies ------------------------------------------------------
     def strategies(self) -> list[dict]:
@@ -53,6 +67,7 @@ class ResearchService:
             out.append({
                 "key": key, "description": spec.description,
                 "hypothesis": spec.hypothesis, "direction": spec.direction,
+                "family": spec.family, "asset_class": spec.asset_class,
                 "config": spec.config(),
             })
         return out
@@ -60,7 +75,7 @@ class ResearchService:
     # -- campaigns -------------------------------------------------------
     def run_campaign(self, *, dataset_id: int, include_generated: bool = True,
                      quantile: float = 0.8, asset_class: str | None = None,
-                     notes: str = "") -> dict:
+                     notes: str = "", candidate_family: str | None = None) -> dict:
         ds = self.data.get_dataset(dataset_id)
         if not ds:
             raise ValueError(f"dataset {dataset_id} not found")
@@ -70,7 +85,12 @@ class ResearchService:
         asset_class = asset_class or ds["asset_class"] or "equity"
         cost = cost_for(asset_class)
 
-        candidates = list(strategy_library().values())
+        # Prefer the hypotheses written for this asset class so equities and
+        # futures are researched separately, as required.
+        pool = by_asset_class(asset_class) or strategy_library()
+        candidates = list(pool.values())
+        if candidate_family:
+            candidates = [c for c in candidates if c.family == candidate_family]
         if include_generated:
             candidates += generate_combination_candidates(frame, quantile=quantile)
 
@@ -78,8 +98,10 @@ class ResearchService:
             frame=frame, dataset_id=dataset_id, cost=cost,
             symbol=ds["symbol"], asset_class=asset_class,
             candidates=candidates, notes=notes,
+            data_provider=ds.get("provider"), dataset_hash=ds.get("normalized_hash"),
         )
         result["dataset"] = ds
+        result["asset_class"] = asset_class
         return result
 
     def run_single_experiment(self, *, dataset_id: int, strategy_key: str,
@@ -103,13 +125,21 @@ class ResearchService:
                 raise ValueError(f"unknown strategy: {strategy_key}")
         cost = cost_for(ds["asset_class"])
         from pal.backtest.validation import chronological_split
-        split = chronological_split(len(frame))
+        split = chronological_split(len(frame), purge=5)
         return self.discovery.run_experiment(
             spec=spec, frame=frame, dataset_id=dataset_id, cost=cost,
             symbol=ds["symbol"], asset_class=ds["asset_class"], split=split,
             walk_forward=True, n_trials=1, starting_equity=100_000.0,
-            notes="single experiment",
+            notes="single experiment", data_provider=ds.get("provider"),
+            dataset_hash=ds.get("normalized_hash"),
         )
+
+    def invalidate_experiment(self, run_id: str, reason: str) -> dict:
+        self.experiments.invalidate(run_id, reason)
+        return {"run_id": run_id, "status": "invalidated", "reason": reason}
+
+    def search_history(self) -> list[dict]:
+        return self.experiments.search_history()
 
     # -- pattern discovery ----------------------------------------------
     def discover_patterns(self, *, dataset_id: int, horizon: int = 5,
@@ -139,6 +169,32 @@ class ResearchService:
                                 cost=cost, dataset_id=dataset_id)
         return result.to_dict()
 
+    def run_forward_observation(self, *, dataset_id: int, strategy_key: str) -> dict:
+        """Forward paper observation over a feed — distinct from replay."""
+        ds = self.data.get_dataset(dataset_id)
+        if not ds:
+            raise ValueError(f"dataset {dataset_id} not found")
+        frame = self.data.load_frame(dataset_id)
+        spec = strategy_library().get(strategy_key)
+        if spec is None:
+            raise ValueError(f"unknown strategy: {strategy_key}")
+        cost = cost_for(ds["asset_class"])
+        feed = frame.to_dict("records")
+        obs = self.forward.observe(spec=spec, symbol=ds["symbol"], feed=feed,
+                                   cost=cost, feed_name=f"dataset:{dataset_id}")
+        return obs.to_dict()
+
+    def forward_observations(self) -> dict:
+        return {"observations": self.forward.list_observations()}
+
+    def exposure(self) -> dict:
+        details = []
+        for r in self.paper.list_runs(limit=50):
+            d = self.paper.run_detail(r["run_id"])
+            if d:
+                details.append(d)
+        return portfolio_exposure(details)
+
     # -- ranking ---------------------------------------------------------
     def ranking(self, *, limit: int = 25) -> dict:
         exps = self.experiments.list(limit=1000)
@@ -152,3 +208,4 @@ class ResearchService:
             "ranked": [r.to_dict() for r in ranked[:limit]],
             "validated": [r.to_dict() for r in validated(ranked)[:limit]],
         }
+

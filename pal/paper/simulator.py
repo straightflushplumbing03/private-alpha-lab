@@ -192,6 +192,8 @@ class PaperTrader:
                               starting_equity=execution.starting_equity)
 
     def _persist(self, run_id, spec, dataset_id, execution, equity_curve, orders) -> None:
+        payload = execution.to_dict()
+        payload["mode"] = "historical_replay"
         with self.db.connect() as conn:
             cur = conn.execute(
                 """INSERT INTO paper_runs
@@ -199,7 +201,7 @@ class PaperTrader:
                     equity_json, execution_json)
                    VALUES (?,?,?,?,?,?,?)""",
                 (run_id, spec.key, 0, dataset_id, execution.starting_equity,
-                 json.dumps(equity_curve), json.dumps(execution.to_dict())),
+                 json.dumps(equity_curve), json.dumps(payload)),
             )
             paper_run_id = cur.lastrowid
             conn.executemany(
@@ -261,3 +263,44 @@ class PaperTrader:
             "total_return_pct": round((total_last - total_start) / total_start * 100, 4)
             if total_start else 0.0,
         }
+
+
+def portfolio_exposure(run_details: list[dict]) -> dict:
+    """Portfolio exposure and correlated-risk analysis across paper runs.
+
+    Concurrency is approximated from the entry/exit timestamps of the orders in
+    each run: two runs that hold positions over the same window are exposed to
+    correlated risk even if they are different strategies.
+    """
+    windows = []
+    for detail in run_details:
+        fills = [o for o in detail.get("orders", [])
+                 if o.get("status") == "filled" and o.get("fill_ts")]
+        if not fills:
+            continue
+        starts = [o["fill_ts"] for o in fills]
+        windows.append({
+            "run_id": detail.get("run_id"),
+            "strategy_key": detail.get("strategy_key"),
+            "first_fill": min(starts),
+            "last_fill": max(starts),
+            "orders": len(fills),
+        })
+
+    # Overlapping windows = simultaneous market exposure.
+    overlaps = 0
+    for i in range(len(windows)):
+        for j in range(i + 1, len(windows)):
+            a, b = windows[i], windows[j]
+            if a["first_fill"] <= b["last_fill"] and b["first_fill"] <= a["last_fill"]:
+                overlaps += 1
+    return {
+        "runs_with_positions": len(windows),
+        "simultaneous_position_pairs": overlaps,
+        "max_orders_in_one_run": max((w["orders"] for w in windows), default=0),
+        "note": (
+            "Approximate concurrency from order timestamps. Overlapping windows "
+            "imply correlated exposure even across different strategies."
+        ),
+    }
+

@@ -4,6 +4,12 @@ The service fetches data, records provenance, validates quality and persists
 everything to the database. Provenance and quality are stored alongside the
 bars so that every downstream result can point back at exactly which data
 produced it.
+
+Paid providers
+--------------
+Every adapter declares whether it is free or paid. The service consults a
+:class:`~pal.data.budget.ProviderBudget` before any paid call, so an unapproved
+paid fetch is refused before it leaves the process.
 """
 from __future__ import annotations
 
@@ -11,10 +17,29 @@ import json
 from typing import Any
 
 from pal.data.base import MarketData
+from pal.data.budget import PAID_PROVIDERS, ProviderBudget
 from pal.data.csv_adapter import CsvAdapter
 from pal.data.stooq import StooqAdapter
 from pal.data.synthetic import SyntheticAdapter
 from pal.db import Database
+
+FREE_ADAPTERS = {"synthetic", "csv", "stooq"}
+PAID_ADAPTERS = {
+    "alpha_vantage": "alpha_vantage",
+    "polygon": "polygon",
+    "finnhub": "finnhub",
+    "alpaca": "alpaca",
+    "databento": "databento",
+    "massive": "massive",
+}
+
+
+def adapter_provider(name: str) -> str:
+    return PAID_ADAPTERS.get(name, name)
+
+
+def is_paid_adapter(name: str) -> bool:
+    return name in PAID_ADAPTERS or adapter_provider(name) in PAID_PROVIDERS
 
 
 def get_adapter(name: str, **kwargs):
@@ -27,52 +52,92 @@ def get_adapter(name: str, **kwargs):
         if "path" not in kwargs:
             raise ValueError("csv adapter requires a path")
         return CsvAdapter(path=kwargs["path"], interval=kwargs.get("interval", "1m"))
+    if name in PAID_ADAPTERS:
+        raise ValueError(
+            f"the {name} adapter is a paid provider and is not implemented in this "
+            "release. Implement it behind the provider budget guard and obtain "
+            "explicit operator approval before enabling it."
+        )
     raise ValueError(f"unknown data adapter: {name}")
 
 
 class MarketDataService:
-    def __init__(self, db: Database):
+    def __init__(self, db: Database, *, budget: ProviderBudget | None = None):
         self.db = db
+        self.budget = budget or ProviderBudget(db=db)
 
     def fetch_and_store(self, adapter_name: str, symbol: str, *, interval: str,
                         start: str, end: str, dataset_name: str | None = None,
+                        est_cost_usd: float = 0.0,
                         **adapter_kwargs: Any) -> tuple[int, MarketData]:
+        provider = adapter_provider(adapter_name)
+        decision = self.budget.check(provider, est_cost_usd=est_cost_usd,
+                                     allow_unlisted_paid=est_cost_usd > 0)
+        if not decision.allowed:
+            raise PermissionError(
+                f"data fetch refused by provider budget: {decision.reason}")
         adapter = get_adapter(adapter_name, **adapter_kwargs)
         md: MarketData = adapter.fetch(symbol, interval=interval, start=start, end=end)
+        if decision.paid:
+            self.budget.record(provider, requests=1, rows=md.provenance.row_count,
+                               est_cost_usd=est_cost_usd, endpoint=adapter_name,
+                               note=f"{symbol} {interval} {start}..{end}")
         dataset_id = self.store(dataset_name or f"{adapter_name}:{symbol}:{interval}", md)
         return dataset_id, md
 
+
     def store(self, name: str, md: MarketData) -> int:
         prov = md.provenance
+        quality = md.extras.get("quality", {})
         with self.db.connect() as conn:
             conn.execute(
                 """INSERT INTO datasets
-                   (name, symbol, asset_class, source, source_timestamp, coverage_start,
-                    coverage_end, interval, row_count, missing_bars, completeness,
-                    license, limitations, version, content_hash)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                   (name, symbol, asset_class, source, provider, adapter_version,
+                    source_timestamp, retrieved_at, coverage_start, coverage_end,
+                    requested_start, requested_end, interval, session, exchange_tz,
+                    row_count, missing_bars, completeness, quality_json,
+                    license, limitations, warnings, corporate_action,
+                    raw_hash, normalized_hash, version, content_hash)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                    ON CONFLICT(name) DO UPDATE SET
+                     source=excluded.source,
+                     provider=excluded.provider,
+                     adapter_version=excluded.adapter_version,
                      source_timestamp=excluded.source_timestamp,
+                     retrieved_at=excluded.retrieved_at,
                      coverage_start=excluded.coverage_start,
                      coverage_end=excluded.coverage_end,
+                     requested_start=excluded.requested_start,
+                     requested_end=excluded.requested_end,
+                     session=excluded.session,
+                     exchange_tz=excluded.exchange_tz,
                      row_count=excluded.row_count,
                      missing_bars=excluded.missing_bars,
                      completeness=excluded.completeness,
+                     quality_json=excluded.quality_json,
+                     warnings=excluded.warnings,
+                     corporate_action=excluded.corporate_action,
+                     raw_hash=excluded.raw_hash,
+                     normalized_hash=excluded.normalized_hash,
                      content_hash=excluded.content_hash,
                      fetched_at=datetime('now')""",
-                (name, prov.symbol, prov.asset_class, prov.source, prov.source_timestamp,
-                 prov.coverage_start, prov.coverage_end, prov.interval, prov.row_count,
-                 prov.missing_bars, prov.completeness, prov.license, prov.limitations,
+                (name, prov.symbol, prov.asset_class, prov.source, prov.provider,
+                 prov.adapter_version, prov.source_timestamp, prov.retrieved_at,
+                 prov.coverage_start, prov.coverage_end, prov.requested_start,
+                 prov.requested_end, prov.interval, prov.session, prov.exchange_tz,
+                 prov.row_count, prov.missing_bars, prov.completeness,
+                 json.dumps(quality), prov.license, prov.limitations, prov.warnings,
+                 prov.corporate_action, prov.raw_hash, prov.normalized_hash,
                  prov.version, prov.content_hash),
             )
             row = conn.execute("SELECT id FROM datasets WHERE name=?", (name,)).fetchone()
             dataset_id = int(row["id"])
             conn.execute("DELETE FROM bars WHERE dataset_id=?", (dataset_id,))
             cols = ["ts", "open", "high", "low", "close", "volume"]
-            if "vwap" in md.frame.columns:
-                cols.append("vwap")
-            if "transactions" in md.frame.columns:
-                cols.append("transactions")
+            for opt in ("vwap", "transactions", "benchmark_close", "sector_close",
+                        "float", "premarket_volume"):
+                if opt in md.frame.columns:
+                    cols.append(opt)
             rows = [tuple(r) for r in md.frame[cols].itertuples(index=False, name=None)]
             placeholders = ",".join("?" * (len(cols) + 1))
             conn.executemany(
@@ -82,25 +147,37 @@ class MarketDataService:
             )
         return dataset_id
 
+
     def load_frame(self, dataset_id: int):
         import pandas as pd
 
         rows = self.db.query(
-            "SELECT ts, open, high, low, close, volume, vwap, transactions "
+            "SELECT ts, open, high, low, close, volume, vwap, transactions, "
+            "benchmark_close, sector_close, float, premarket_volume "
             "FROM bars WHERE dataset_id=? ORDER BY ts",
             (dataset_id,),
         )
         if not rows:
             return pd.DataFrame()
-        return pd.DataFrame([dict(r) for r in rows])
+        df = pd.DataFrame([dict(r) for r in rows])
+        # Drop auxiliary columns that are entirely null so feature functions
+        # that probe for them behave as if the column were absent.
+        for col in ("benchmark_close", "sector_close", "float", "premarket_volume",
+                    "vwap", "transactions"):
+            if col in df.columns and df[col].isna().all():
+                df = df.drop(columns=[col])
+        return df
 
     def list_datasets(self) -> list[dict]:
         rows = self.db.query(
-            "SELECT id, name, symbol, asset_class, source, interval, row_count, "
-            "missing_bars, completeness, license, limitations, coverage_start, "
-            "coverage_end, fetched_at FROM datasets ORDER BY fetched_at DESC"
+            "SELECT id, name, symbol, asset_class, source, provider, adapter_version, "
+            "interval, session, row_count, missing_bars, completeness, license, "
+            "limitations, warnings, corporate_action, coverage_start, coverage_end, "
+            "requested_start, requested_end, raw_hash, normalized_hash, "
+            "retrieved_at, fetched_at FROM datasets ORDER BY fetched_at DESC"
         )
         return [dict(r) for r in rows]
+
 
     def get_dataset(self, dataset_id: int) -> dict | None:
         row = self.db.query_one("SELECT * FROM datasets WHERE id=?", (dataset_id,))

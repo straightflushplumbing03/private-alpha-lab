@@ -7,16 +7,17 @@ Two responsibilities:
   This is deliberately a bounded, declared search space, not an unbounded
   parameter sweep that grinds until something looks good.
 * **Experiment execution** — for each candidate, run the backtest on a
-  chronological train/validation/test split, run walk-forward folds, apply
-  multiple-testing corrections and persist the whole record.
+  chronological train/validation/test split with a locked final holdout, run
+  walk-forward folds with an embargo, apply multiple-testing corrections, run a
+  parameter-sensitivity check and persist the whole record.
 
 Nothing is deleted. A candidate that fails is stored with its failing metrics.
+The final holdout is never used to select, tune or reject a candidate; it is
+evaluated once, for the record, and its result is reported separately.
 """
 from __future__ import annotations
 
-import itertools
-import json
-from dataclasses import dataclass
+import dataclasses
 
 import pandas as pd
 
@@ -25,6 +26,7 @@ from pal.backtest.engine import run_backtest
 from pal.backtest.validation import (
     chronological_split,
     deflated_sharpe_ratio,
+    sensitivity_report,
     slice_frame,
     walk_forward_folds,
 )
@@ -34,18 +36,7 @@ from pal.features import registry as feature_registry
 from pal.strategies.library import library as strategy_library
 from pal.strategies.registry import StrategyRegistry
 from pal.strategies.spec import Condition, StrategySpec
-
-CODE_VERSION = "0.1.0"
-
-
-@dataclass
-class CandidateConfig:
-    features: tuple[str, ...]
-    threshold_quantile: float
-    direction: int
-    stop_loss_pct: float
-    take_profit_pct: float
-    max_hold_bars: int
+from pal.version import SOFTWARE_VERSION
 
 
 def generate_combination_candidates(frame: pd.DataFrame, *, direction: int = 1,
@@ -70,6 +61,12 @@ def generate_combination_candidates(frame: pd.DataFrame, *, direction: int = 1,
         ("momentum_20", "regime_trend"),
         ("liquidity_20", "vwap_deviation"),
         ("rel_volume", "momentum_5"),
+        ("vwap_reclaim", "regime_trend"),
+        ("vwap_rejection", "regime_trend"),
+        ("volatility_contraction", "opening_range_breakout"),
+        ("liquidity_sweep", "regime_vol"),
+        ("float_rotation", "vwap_deviation"),
+        ("relative_strength", "regime_trend"),
     ]
     specs: list[StrategySpec] = []
     for fs in feature_sets:
@@ -103,6 +100,7 @@ def generate_combination_candidates(frame: pd.DataFrame, *, direction: int = 1,
             max_hold_bars=max_hold_bars,
             description=f"Generated combination: {', '.join(fs)}",
             hypothesis=f"Combination of {fs} separates forward returns.",
+            family="generated_combination",
         ))
         if len(specs) >= limit:
             break
@@ -119,22 +117,35 @@ class DiscoveryEngine:
     def run_campaign(self, *, frame: pd.DataFrame, dataset_id: int | None,
                      cost: CostModel, symbol: str = "", asset_class: str = "equity",
                      candidates: list[StrategySpec] | None = None,
-                     train: float = 0.6, validation: float = 0.2,
-                     walk_forward: bool = True, horizon: int = 5,
+                     train: float = 0.5, validation: float = 0.2,
+                     test: float = 0.15, holdout: float = 0.15,
+                     purge: int = 5, walk_forward: bool = True,
                      starting_equity: float = 100_000.0,
-                     notes: str = "") -> dict:
+                     sensitivity: bool = True, notes: str = "",
+                     data_provider: str | None = None,
+                     dataset_hash: str | None = None) -> dict:
         candidates = candidates or list(strategy_library().values())
         n_trials = len(candidates)
-        split = chronological_split(len(frame), train=train, validation=validation)
+        split = chronological_split(len(frame), train=train, validation=validation,
+                                    test=test, holdout=holdout, purge=purge)
 
         results = []
         for spec in candidates:
-            res = self.run_experiment(
-                spec=spec, frame=frame, dataset_id=dataset_id, cost=cost,
-                symbol=symbol, asset_class=asset_class, split=split,
-                walk_forward=walk_forward, n_trials=n_trials,
-                starting_equity=starting_equity, notes=notes,
-            )
+            try:
+                res = self.run_experiment(
+                    spec=spec, frame=frame, dataset_id=dataset_id, cost=cost,
+                    symbol=symbol, asset_class=asset_class, split=split,
+                    walk_forward=walk_forward, n_trials=n_trials,
+                    starting_equity=starting_equity, notes=notes,
+                    sensitivity=sensitivity, data_provider=data_provider,
+                    dataset_hash=dataset_hash,
+                )
+            except Exception as exc:  # a failing candidate is recorded, not lost
+                res = self._record_failure(
+                    spec=spec, dataset_id=dataset_id, cost=cost, split=split,
+                    symbol=symbol, asset_class=asset_class, error=exc,
+                    n_trials=n_trials, notes=notes, data_provider=data_provider,
+                    dataset_hash=dataset_hash)
             results.append(res)
         return {
             "n_candidates": n_trials,
@@ -143,20 +154,40 @@ class DiscoveryEngine:
             "results": results,
         }
 
+    def _record_failure(self, *, spec, dataset_id, cost, split, symbol, asset_class,
+                        error, n_trials, notes, data_provider, dataset_hash) -> dict:
+        sv_id, sv_version = self.registry.register(spec)
+        run_id = self.store.create(
+            strategy_key=spec.key, strategy_version=sv_version, dataset_id=dataset_id,
+            params={"config": spec.config(), "hypothesis": spec.hypothesis,
+                    "asset_class": asset_class, "symbol": symbol},
+            split=split.to_dict(), costs=cost.to_dict(),
+            metrics={}, oos_metrics=None, fold_metrics=[], deflated={"n_trials": n_trials},
+            status="failed", termination_reason=str(error), notes=notes,
+            code_version=SOFTWARE_VERSION, data_provider=data_provider,
+            dataset_hash=dataset_hash,
+        )
+        return {"run_id": run_id, "strategy_key": spec.key, "status": "failed",
+                "error": str(error)}
+
     def run_experiment(self, *, spec: StrategySpec, frame: pd.DataFrame,
                        dataset_id: int | None, cost: CostModel, symbol: str,
                        asset_class: str, split, walk_forward: bool,
                        n_trials: int, starting_equity: float,
-                       notes: str = "") -> dict:
+                       notes: str = "", sensitivity: bool = True,
+                       data_provider: str | None = None,
+                       dataset_hash: str | None = None) -> dict:
         sv_id, sv_version = self.registry.register(spec)
         feats = compute_features(frame, spec.required_features)
 
-        train_df = slice_frame(frame, split.train)
-        train_f = feats.iloc[split.train[0]:split.train[1]].reset_index(drop=True)
-        val_df = slice_frame(frame, split.validation)
-        val_f = feats.iloc[split.validation[0]:split.validation[1]].reset_index(drop=True)
-        test_df = slice_frame(frame, split.test)
-        test_f = feats.iloc[split.test[0]:split.test[1]].reset_index(drop=True)
+        def seg(rng):
+            df = slice_frame(frame, rng)
+            f = feats.iloc[rng[0]:rng[1]].reset_index(drop=True)
+            return df, f
+
+        train_df, train_f = seg(split.train)
+        val_df, val_f = seg(split.validation)
+        test_df, test_f = seg(split.test)
 
         in_sample = run_backtest(train_df, train_f, spec, cost, symbol=symbol,
                                  starting_equity=starting_equity, segment="train")
@@ -169,7 +200,8 @@ class DiscoveryEngine:
         if walk_forward:
             window = max(200, len(frame) // 6)
             for k, (tr, te) in enumerate(walk_forward_folds(
-                    len(frame), train_size=window, test_size=max(50, window // 3))):
+                    len(frame), train_size=window, test_size=max(50, window // 3),
+                    embargo=max(1, split.purge if hasattr(split, "purge") else 5))):
                 tr_df = slice_frame(frame, tr)
                 tr_f = feats.iloc[tr[0]:tr[1]].reset_index(drop=True)
                 te_df = slice_frame(frame, te)
@@ -199,20 +231,59 @@ class DiscoveryEngine:
         consistency = _oos_consistency(folds, m, oos_m)
         deflated["oos_consistency"] = consistency
 
+        # Locked final holdout: evaluated once, never used for selection.
+        holdout_metrics = {}
+        if split.holdout:
+            ho_df, ho_f = seg(split.holdout)
+            ho = run_backtest(ho_df, ho_f, spec, cost, symbol=symbol,
+                              starting_equity=starting_equity, segment="holdout")
+            holdout_metrics = ho.metrics.to_dict()
+
+        # Parameter sensitivity: perturb entry thresholds and re-run on the
+        # training segment only (the holdout is never touched by robustness).
+        sens = {}
+        if sensitivity:
+            variants = []
+            for cond in spec.entry:
+                if not isinstance(cond.value, (int, float)) or isinstance(cond.value, bool):
+                    continue
+                for delta in (-0.2, -0.1, 0.1, 0.2):
+                    new_cond = dataclasses.replace(cond, value=cond.value * (1 + delta))
+                    variant = dataclasses.replace(
+                        spec, entry=[new_cond if c is cond else c for c in spec.entry])
+                    try:
+                        vf = compute_features(train_df, variant.required_features)
+                        vr = run_backtest(train_df, vf, variant, cost, symbol=symbol,
+                                          starting_equity=starting_equity,
+                                          segment="sensitivity")
+                        variants.append(vr.metrics.to_dict())
+                    except Exception:
+                        continue
+            sens = sensitivity_report(m.to_dict(), variants)
+
         status = "completed"
         if m.trades == 0:
             status = "no_trades"
         elif oos_m.trades == 0:
             status = "no_oos_trades"
 
+        execution = {"fill_model": "next_bar_open", "cost": cost.to_dict()}
+        validation_cfg = {
+            "split": split.to_dict(), "purge": split.purge if hasattr(split, "purge") else None,
+            "walk_forward": walk_forward, "sensitivity": sens,
+            "holdout": holdout_metrics,
+        }
         run_id = self.store.create(
             strategy_key=spec.key, strategy_version=sv_version, dataset_id=dataset_id,
             params={"config": spec.config(), "hypothesis": spec.hypothesis,
-                    "asset_class": asset_class, "symbol": symbol},
+                    "asset_class": asset_class, "symbol": symbol,
+                    "family": spec.family},
             split=split.to_dict(), costs=cost.to_dict(),
             metrics=m.to_dict(), oos_metrics=oos_m.to_dict(),
-            fold_metrics=folds, deflated=deflated, status=status,
-            notes=notes, code_version=CODE_VERSION,
+            fold_metrics=folds, deflated=deflated, validation=validation_cfg,
+            execution=execution, status=status, notes=notes,
+            code_version=SOFTWARE_VERSION, data_provider=data_provider,
+            dataset_hash=dataset_hash,
         )
         all_trades = (in_sample.trade_dicts() + validation_res.trade_dicts()
                       + oos.trade_dicts())
@@ -223,12 +294,15 @@ class DiscoveryEngine:
             "strategy_key": spec.key,
             "strategy_version": sv_version,
             "strategy_row_id": sv_id,
+            "family": spec.family,
             "status": status,
             "in_sample": m.to_dict(),
             "out_of_sample": oos_m.to_dict(),
             "validation": validation_res.metrics.to_dict(),
+            "holdout": holdout_metrics,
             "folds": folds,
             "deflated": deflated,
+            "sensitivity": sens,
             "config": spec.config(),
             "hypothesis": spec.hypothesis,
         }

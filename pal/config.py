@@ -67,12 +67,6 @@ class Settings:
         default_factory=lambda: _env_int("PAL_LOGIN_LOCKOUT_SECONDS", 900)
     )
 
-    # Live trading is not implemented; the flag exists only to make an
-    # accidental future introduction fail loudly.
-    allow_live_trading: bool = field(
-        default_factory=lambda: _env_bool("PAL_ALLOW_LIVE_TRADING", False)
-    )
-
     # Data providers
     data_provider: str = field(
         default_factory=lambda: os.environ.get("PAL_DATA_PROVIDER", "synthetic")
@@ -85,6 +79,18 @@ class Settings:
     )
     finnhub_key: str = field(
         default_factory=lambda: os.environ.get("FINNHUB_API_KEY", "")
+    )
+    alpaca_key: str = field(
+        default_factory=lambda: os.environ.get("ALPACA_API_KEY_ID", "")
+    )
+    alpaca_secret: str = field(
+        default_factory=lambda: os.environ.get("ALPACA_API_SECRET_KEY", "")
+    )
+    databento_key: str = field(
+        default_factory=lambda: os.environ.get("DATABENTO_API_KEY", "")
+    )
+    massive_key: str = field(
+        default_factory=lambda: os.environ.get("MASSIVE_API_KEY", "")
     )
 
     @property
@@ -117,15 +123,29 @@ def load_settings() -> Settings:
     return Settings()
 
 
-def guard_live_trading(settings: Settings) -> None:
-    """Refuse to run if someone flips the live-trading switch.
+# Broker SDKs that must never be importable in this environment. Live order
+# routing is impossible by construction: there is no order router, no broker
+# client and no configuration switch that can enable one. This guard is a
+# tripwire, not a permission check — it can only ever abort startup.
+FORBIDDEN_BROKER_MODULES = (
+    "ib_insync", "ibapi", "alpaca", "alpaca_trade_api", "tradier", "robinhood",
+    "tda_api", "tda", "schwab", "tastytrade", "oandapyV20", "ccxt", "binance",
+)
 
-    There is no live order router in this codebase. This guard exists so that
-    the absence of the capability is explicit and enforced rather than implied.
+
+def assert_research_only() -> None:
+    """Abort if a live-trading capability has somehow appeared in the process.
+
+    There is no switch that turns live trading on. This function only detects an
+    accidental introduction of a broker SDK; it never grants permission.
     """
-    if settings.allow_live_trading:
+    import importlib.util
+
+    present = [m for m in FORBIDDEN_BROKER_MODULES
+               if importlib.util.find_spec(m) is not None]
+    if present:
         raise RuntimeError(
-            "Live trading is not implemented in Private Alpha Lab. "
-            "PAL_ALLOW_LIVE_TRADING must remain false. No brokerage orders "
-            "can be routed by this application."
+            "Research-only guard tripped: broker SDK(s) present in the "
+            f"environment: {present}. Private Alpha Lab must never route live "
+            "orders. Remove the dependency."
         )

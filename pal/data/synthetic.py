@@ -74,25 +74,53 @@ class SyntheticAdapter:
             "low": low.round(4), "close": close.round(4),
             "volume": volume.round(0), "vwap": vwap.round(4),
         })
+        # Equities get a synthetic benchmark and a small float so the
+        # relative-strength and float-rotation features are exercisable.
+        is_futures = symbol.upper() in _ANCHORS
+        if not is_futures:
+            bench = base * np.exp(np.cumsum(rng.normal(0.0, 0.0004, n)))
+            frame["benchmark_close"] = bench.round(4)
+            frame["sector_close"] = (bench * 1.02).round(4)
+            frame["float"] = float(rng.integers(5_000_000, 25_000_000))
+
+        is_futures = symbol.upper() in _ANCHORS
+        # Synthetic series are a continuous 24/7 grid; they do not model session
+        # gaps, so completeness is measured against that grid, not a calendar.
         rep = validate(frame, interval=interval)
+        import hashlib as _hl
+        normalized_hash = _hl.sha256(
+            "\n".join(frame["ts"].astype(str) + frame["close"].astype(str))
+            .encode()).hexdigest()
         prov = Provenance(
             source="synthetic",
             symbol=symbol.upper(),
-            asset_class="futures" if symbol.upper() in _ANCHORS else "equity",
+            asset_class="futures" if is_futures else "equity",
             interval=interval,
+            provider="synthetic",
+            adapter_version="synthetic-1",
             source_timestamp=index[-1].isoformat(),
+            retrieved_at=pd.Timestamp.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
             coverage_start=frame["ts"].iloc[0],
             coverage_end=frame["ts"].iloc[-1],
+            requested_start=start, requested_end=end,
+            session="synthetic_continuous",
+            exchange_tz="UTC",
             row_count=len(frame),
             missing_bars=rep.missing_bars,
             completeness=completeness(len(frame), rep.missing_bars),
             license="SYNTHETIC — no market data license applies",
             limitations=(
                 "Generated series. NOT real market data. Prices, volumes and "
-                "catalysts are synthetic. Valid only for testing the platform, "
-                "never for a trading conclusion."
+                "catalysts are synthetic, and the series is a continuous 24/7 "
+                "grid that does not model exchange sessions or holidays. Valid "
+                "only for testing the platform, never for a trading conclusion."
             ),
+            warnings="; ".join(rep.warnings),
+            corporate_action="none (synthetic)",
+            normalized_hash=normalized_hash,
             version="synthetic-1",
         )
+
         return MarketData(frame=frame, provenance=prov,
                           extras={"quality": rep.to_dict()})
+

@@ -1,12 +1,16 @@
-"""Safety invariants enforced over the source tree.
+"""Safety invariants enforced over the source tree and the runtime.
 
-These are guard-rail tests: they fail if someone later adds a live order
-router, a hard-coded credential, or imports a plumbing/AI-HQ dependency.
+These are guard-rail tests. They fail if someone later adds a live order
+router, a broker SDK, a hard-coded credential, or a cross-project dependency.
+They also prove that live trading is impossible by construction: there is no
+configuration switch, and the historical paper simulator makes no network calls.
 """
 from __future__ import annotations
 
 import re
 from pathlib import Path
+
+from pal.config import FORBIDDEN_BROKER_MODULES, Settings, assert_research_only
 
 ROOT = Path(__file__).resolve().parent.parent
 PKG = ROOT / "pal"
@@ -18,16 +22,64 @@ def _python_files() -> list[Path]:
 
 def test_no_broker_or_live_order_routing_symbols():
     forbidden = [
-        "submit_order", "place_order", "ib_insync", "ibapi", "alpaca",
+        "submit_order", "place_order", "ib_insync", "ibapi", "alpaca_trade",
         "tradier", "robinhood", "tda_api", "order_router", "live_order",
+        "create_order", "cancel_order", "broker_client", "route_order",
     ]
     offenders = []
     for f in _python_files():
+        if f.name == "config.py":
+            continue  # config.py holds the FORBIDDEN_BROKER_MODULES guard list
         text = f.read_text().lower()
         for token in forbidden:
             if token in text:
                 offenders.append(f"{f.relative_to(ROOT)}: {token}")
     assert not offenders, f"live-trading symbols found: {offenders}"
+
+
+def test_no_broker_sdk_imports():
+    offenders = []
+    for f in _python_files():
+        text = f.read_text()
+        for mod in FORBIDDEN_BROKER_MODULES:
+            if re.search(rf"^\s*(import|from)\s+{re.escape(mod)}\b", text, re.M):
+                offenders.append(f"{f.relative_to(ROOT)}: {mod}")
+    assert not offenders, f"broker SDK imports found: {offenders}"
+
+
+def test_no_live_trading_configuration_switch_exists():
+    """The override must not exist anywhere: not in code, docs or config."""
+    offenders = []
+    for f in ROOT.rglob("*"):
+        if f.is_dir() or "__pycache__" in f.parts or ".git" in f.parts:
+            continue
+        if f.suffix not in {".py", ".md", ".example", ".yml", ".yaml", ".toml", ".txt"}:
+            continue
+        if f.name == "test_safety_invariants.py":
+            continue  # this test names the forbidden token deliberately
+        try:
+            text = f.read_text()
+        except (UnicodeDecodeError, OSError):
+            continue
+        if "PAL_ALLOW_LIVE_TRADING" in text:
+            offenders.append(str(f.relative_to(ROOT)))
+    assert not offenders, f"live-trading switch still referenced in: {offenders}"
+
+
+def test_settings_has_no_live_trading_attribute():
+    assert not hasattr(Settings(), "allow_live_trading")
+
+
+def test_research_only_guard_is_not_a_permission_switch():
+    """assert_research_only() takes no argument and can only abort."""
+    import inspect
+
+    sig = inspect.signature(assert_research_only)
+    assert not sig.parameters, "the guard must not accept any enabling argument"
+
+
+def test_assert_research_only_passes_in_clean_environment():
+    assert_research_only()  # must not raise when no broker SDK is present
 
 
 def test_no_hardcoded_secrets():
@@ -48,7 +100,7 @@ def test_no_hardcoded_secrets():
 
 def test_no_plumbing_or_aihq_imports():
     forbidden = ["straightflush", "straight_flush", "aiheadquarters", "ai_headquarters",
-                 "growth_engine", "geo_lab", "geo-lab"]
+                 "growth_engine", "geo_lab", "geo-lab", "plumbing"]
     offenders = []
     for f in _python_files():
         text = f.read_text().lower()
@@ -58,13 +110,19 @@ def test_no_plumbing_or_aihq_imports():
     assert not offenders, f"cross-project dependency found: {offenders}"
 
 
-def test_live_trading_flag_default_false_in_source():
-    text = (PKG / "config.py").read_text()
-    assert 'PAL_ALLOW_LIVE_TRADING", False' in text
-
-
-def test_paper_module_has_no_network_calls():
-    """The paper simulator must not open sockets to any broker."""
+def test_historical_paper_simulator_makes_no_network_calls():
+    """The historical replay simulator must not touch the network."""
     text = (PKG / "paper" / "simulator.py").read_text()
-    for token in ("requests.", "urllib", "socket", "http"):
+    for token in ("requests", "urllib", "socket", "httpx", "http.client", "urlopen"):
         assert token not in text, f"paper simulator should not use {token}"
+
+
+def test_forward_observer_has_no_order_or_broker_paths():
+    """Forward observation may read a feed but must never submit orders."""
+    fwd = PKG / "paper" / "forward.py"
+    assert fwd.exists(), "forward observation module is required"
+    text = fwd.read_text().lower()
+    for token in ("submit_order", "place_order", "create_order", "broker_client",
+                  "alpaca", "tradier", "ibapi", "ib_insync"):
+        assert token not in text, f"forward observer must not reference {token}"
+

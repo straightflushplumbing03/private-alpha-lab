@@ -107,12 +107,28 @@ def test_short_strategy_is_symmetric(small_frame):
     assert all(t.direction == -1 for t in res.trades)
 
 
-def test_chronological_split_is_ordered():
-    s = chronological_split(1000, train=0.6, validation=0.2)
+def test_chronological_split_is_ordered_and_has_holdout():
+    s = chronological_split(1000, train=0.5, validation=0.2, test=0.15, holdout=0.15)
     assert s.train[0] == 0
-    assert s.train[1] == s.validation[0]
-    assert s.validation[1] == s.test[0]
-    assert s.test[1] == 1000
+    assert s.train[1] <= s.validation[0]
+    assert s.validation[1] <= s.test[0]
+    assert s.test[1] <= s.holdout[0]
+    assert s.holdout[1] == 1000
+
+
+def test_chronological_split_purges_overlap():
+    plain = chronological_split(1000, train=0.5, validation=0.2, test=0.15, holdout=0.15)
+    purged = chronological_split(1000, train=0.5, validation=0.2, test=0.15,
+                                 holdout=0.15, purge=5)
+    # Purge pulls each later segment's start forward and each earlier end back.
+    assert purged.train[1] < plain.train[1]
+    assert purged.validation[0] > plain.validation[0]
+    assert purged.train[1] < purged.validation[0]  # real gap, no overlap
+
+
+def test_chronological_split_requires_fractions_sum_to_one():
+    with pytest.raises(ValueError):
+        chronological_split(1000, train=0.6, validation=0.2, test=0.1, holdout=0.05)
 
 
 def test_walk_forward_folds_do_not_overlap_test_with_train():
@@ -121,6 +137,14 @@ def test_walk_forward_folds_do_not_overlap_test_with_train():
     for tr, te in folds:
         assert tr[1] <= te[0]
         assert te[1] <= 1000
+
+
+def test_walk_forward_embargo_leaves_gap():
+    folds = list(walk_forward_folds(1000, train_size=200, test_size=50, embargo=10))
+    assert folds
+    for tr, te in folds:
+        assert te[0] - tr[1] == 10  # the embargo gap
+
 
 
 def test_expected_max_sharpe_grows_with_trials():

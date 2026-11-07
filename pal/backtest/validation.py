@@ -24,21 +24,49 @@ class Split:
     train: tuple[int, int]
     validation: tuple[int, int]
     test: tuple[int, int]
+    holdout: tuple[int, int] | None = None
+    purge: int = 0
 
     def to_dict(self) -> dict:
-        return {"train": self.train, "validation": self.validation, "test": self.test}
+        return {"train": self.train, "validation": self.validation,
+                "test": self.test, "holdout": self.holdout, "purge": self.purge}
 
     @classmethod
     def from_dict(cls, d: dict) -> "Split":
-        return cls(tuple(d["train"]), tuple(d["validation"]), tuple(d["test"]))
+        return cls(tuple(d["train"]), tuple(d["validation"]), tuple(d["test"]),
+                   tuple(d["holdout"]) if d.get("holdout") else None,
+                   int(d.get("purge", 0)))
 
 
-def chronological_split(n: int, *, train: float = 0.6, validation: float = 0.2) -> Split:
-    if not (0 < train < 1) or not (0 <= validation < 1) or train + validation >= 1:
+
+def chronological_split(n: int, *, train: float = 0.5, validation: float = 0.2,
+                        test: float = 0.15, holdout: float = 0.15,
+                        purge: int = 0) -> Split:
+    """Chronological train / validation / test / locked-holdout split.
+
+    The final ``holdout`` segment is the locked final test: it must not be used
+    to choose, tune or reject a strategy during development. It exists so a
+    strategy can be confirmed once, after everything else is frozen.
+
+    ``purge`` removes ``purge`` bars at the start of each later segment. When a
+    label spans multiple bars (a forward-return horizon), the last ``horizon``
+    training rows overlap the first validation rows; purging breaks that
+    overlap so the segments are statistically independent.
+    """
+    if not (0 < train < 1) or validation < 0 or test < 0 or holdout < 0:
         raise ValueError("invalid split fractions")
+    if abs((train + validation + test + holdout) - 1.0) > 1e-9:
+        raise ValueError("split fractions must sum to 1.0")
     a = int(n * train)
     b = int(n * (train + validation))
-    return Split((0, a), (a, b), (b, n))
+    c = int(n * (train + validation + test))
+    if purge < 0:
+        raise ValueError("purge must be non-negative")
+    tr = (0, max(0, a - purge))
+    va = (a + purge, max(a + purge, b - purge))
+    te = (b + purge, max(b + purge, c - purge))
+    ho = (c + purge, n)
+    return Split(tr, va, te, ho, purge)
 
 
 def slice_frame(frame: pd.DataFrame, rng: tuple[int, int]) -> pd.DataFrame:
@@ -46,15 +74,25 @@ def slice_frame(frame: pd.DataFrame, rng: tuple[int, int]) -> pd.DataFrame:
     return frame.iloc[start:end].reset_index(drop=True)
 
 
-def walk_forward_folds(n: int, *, train_size: int, test_size: int, step: int | None = None):
-    """Yield (train_range, test_range) chronological folds."""
+def walk_forward_folds(n: int, *, train_size: int, test_size: int,
+                       step: int | None = None, embargo: int = 0):
+    """Yield (train_range, test_range) chronological folds with an embargo.
+
+    ``embargo`` leaves a gap between the training window and the test window so
+    that overlapping labels cannot leak from train into test.
+    """
     if train_size <= 0 or test_size <= 0:
         raise ValueError("window sizes must be positive")
+    if embargo < 0:
+        raise ValueError("embargo must be non-negative")
     step = step or test_size
     start = 0
-    while start + train_size + test_size <= n:
-        yield (start, start + train_size), (start + train_size, start + train_size + test_size)
+    while start + train_size + embargo + test_size <= n:
+        train_end = start + train_size
+        test_start = train_end + embargo
+        yield (start, train_end), (test_start, test_start + test_size)
         start += step
+
 
 
 # -- multiple testing ----------------------------------------------------
@@ -108,8 +146,49 @@ class ValidationSummary:
         }
 
 
+# -- parameter sensitivity / robustness ---------------------------------
+def perturb_value(value, *, rel: float = 0.2, steps: int = 5) -> list:
+    """Return a small grid of values around ``value`` for a robustness check.
+
+    A strategy whose edge depends on one exact threshold is fragile. We perturb
+    each entry threshold by +/- ``rel`` and confirm the result does not collapse.
+    """
+    if isinstance(value, bool):
+        return [value]
+    if isinstance(value, (int, float)):
+        if value == 0:
+            return [-0.01, 0.0, 0.01]
+        lo, hi = value * (1 - rel), value * (1 + rel)
+        return [round(lo + (hi - lo) * i / (steps - 1), 6) for i in range(steps)]
+    return [value]
+
+
+def sensitivity_report(base_metrics: dict, variants: list[dict]) -> dict:
+    """Summarise how sensitive a result is to small parameter perturbations.
+
+    ``variants`` is a list of metric dicts produced with perturbed parameters.
+    A robust strategy keeps the same sign of expectancy across most variants and
+    a profit factor that does not swing wildly.
+    """
+    exps = [v.get("expectancy", 0.0) or 0.0 for v in variants]
+    pfs = [v.get("profit_factor", 0.0) or 0.0 for v in variants]
+    base_exp = base_metrics.get("expectancy", 0.0) or 0.0
+    same_sign = sum(1 for e in exps if (e > 0) == (base_exp > 0) and e != 0)
+    finite_pf = [p for p in pfs if p not in (float("inf"), None)]
+    return {
+        "variants": len(variants),
+        "same_sign_fraction": round(same_sign / len(exps), 4) if exps else 0.0,
+        "expectancy_min": round(min(exps), 6) if exps else 0.0,
+        "expectancy_max": round(max(exps), 6) if exps else 0.0,
+        "profit_factor_min": round(min(finite_pf), 6) if finite_pf else 0.0,
+        "profit_factor_max": round(max(finite_pf), 6) if finite_pf else 0.0,
+        "robust": bool(exps) and (same_sign / len(exps)) >= 0.6,
+    }
+
+
 def _norm_cdf(x: float) -> float:
     return 0.5 * (1 + math.erf(x / math.sqrt(2)))
+
 
 
 def _norm_ppf(p: float) -> float:

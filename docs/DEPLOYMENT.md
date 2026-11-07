@@ -32,7 +32,6 @@ off, bound to `127.0.0.1`).
 | `PAL_SESSION_TTL_SECONDS` | `28800` | session lifetime |
 | `PAL_LOGIN_MAX_ATTEMPTS` | `8` | failed logins before lockout |
 | `PAL_LOGIN_LOCKOUT_SECONDS` | `900` | lockout duration |
-| `PAL_ALLOW_LIVE_TRADING` | `false` | must stay false |
 
 ## First run
 

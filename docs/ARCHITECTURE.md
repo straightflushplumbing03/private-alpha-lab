@@ -64,9 +64,10 @@ pal/
   configuration once and assigns a version number. An experiment records the
   exact version it ran, so results are reproducible.
 - **Nothing is deleted.** No-trade and losing experiments are stored and shown.
-- **The live-trading guard fails closed.** `config.guard_live_trading()` raises
-  unless `PAL_ALLOW_LIVE_TRADING` is explicitly `true`, and no order-routing
-  code exists to call even then.
+- **Live trading is impossible by construction.** There is no broker SDK, no
+  order router and no configuration switch. `config.assert_research_only()`
+  aborts startup if a broker SDK ever appears.
+
 - **SQLite + stdlib.** The only third-party runtime dependencies are numpy,
   pandas, Flask and requests. Storage is a single SQLite file with WAL mode.
 

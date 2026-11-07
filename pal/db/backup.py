@@ -58,3 +58,37 @@ def list_backups(dest_dir: Path) -> list[dict]:
         out.append({"path": str(p), "size": st.st_size,
                     "modified": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(st.st_mtime))})
     return out
+
+
+def verify_backup(path: Path) -> dict:
+    """Check that a backup file is a readable, self-consistent SQLite database.
+
+    Runs SQLite's integrity check and counts the core tables so a corrupt or
+    truncated snapshot is caught before it is relied upon for a restore.
+    """
+    if not path.exists():
+        return {"ok": False, "path": str(path), "error": "file not found"}
+    try:
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
+            tables = [r[0] for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'")]
+            counts = {}
+            for t in ("datasets", "bars", "experiments", "strategy_versions"):
+                if t in tables:
+                    counts[t] = conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+        finally:
+            conn.close()
+    except sqlite3.DatabaseError as exc:
+        return {"ok": False, "path": str(path), "error": str(exc)}
+    return {"ok": integrity == "ok", "path": str(path),
+            "integrity": integrity, "tables": len(tables), "counts": counts}
+
+
+def verify_latest(dest_dir: Path) -> dict:
+    backups = sorted(dest_dir.glob("pal-*.sqlite3"))
+    if not backups:
+        return {"ok": False, "error": "no backups found", "path": None}
+    return verify_backup(backups[-1])
+

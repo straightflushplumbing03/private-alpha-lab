@@ -110,10 +110,20 @@ def test_research_service_full_flow(db, futures_frame):
     dataset_id, _ = futures_frame
     svc = ResearchService(db)
     camp = svc.run_campaign(dataset_id=dataset_id, include_generated=False)
-    assert camp["n_candidates"] == len(library())
+    # Equities and futures are researched separately: a futures dataset runs
+    # only the futures hypotheses.
+    from pal.strategies.library import by_asset_class
+    assert camp["asset_class"] == "futures"
+    assert camp["n_candidates"] == len(by_asset_class("futures"))
+    assert camp["n_candidates"] < len(library())
     patterns = svc.discover_patterns(dataset_id=dataset_id, horizon=3)
     assert "single_features" in patterns and "combinations" in patterns
     paper = svc.run_paper(dataset_id=dataset_id, strategy_key="fut_vwap_reversion")
     assert paper["run_id"]
+    fwd = svc.run_forward_observation(dataset_id=dataset_id,
+                                      strategy_key="fut_vwap_reversion")
+    assert fwd["mode"] == "forward_observation"
+    assert "hypothetical" in fwd["label"]
     rank = svc.ranking()
     assert "ranked" in rank and "validated" in rank
+

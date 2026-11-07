@@ -226,14 +226,90 @@ def regime_vol(f):
     return (vol > vol.rolling(100).median()).astype(int)
 
 
+# -- VWAP reclaim / rejection --------------------------------------------
+@register("vwap_reclaim", "Flag: close crossed from below to above session VWAP.")
+def vwap_reclaim(f):
+    dev = vwap_deviation(f)
+    prev = dev.shift(1)
+    return ((prev < 0) & (dev >= 0)).astype(int)
+
+
+@register("vwap_rejection", "Flag: price tagged above VWAP then closed back below.")
+def vwap_rejection(f):
+    dev = vwap_deviation(f)
+    prev = dev.shift(1)
+    return ((prev > 0) & (dev <= 0)).astype(int)
+
+
+# -- relative strength / benchmark-relative ------------------------------
+@register("relative_strength", "Symbol momentum minus benchmark momentum (needs 'benchmark_close').")
+def relative_strength(f):
+    if "benchmark_close" not in f.columns:
+        return pd.Series(np.nan, index=f.index)
+    own = f["close"].pct_change(10)
+    bench = pd.to_numeric(f["benchmark_close"], errors="coerce").pct_change(10)
+    return own - bench
+
+
+@register("sector_relative", "Symbol return minus sector/peer return (needs 'sector_close').")
+def sector_relative(f):
+    if "sector_close" not in f.columns:
+        return pd.Series(np.nan, index=f.index)
+    own = f["close"].pct_change(5)
+    sec = pd.to_numeric(f["sector_close"], errors="coerce").pct_change(5)
+    return own - sec
+
+
+# -- float rotation ------------------------------------------------------
+@register("float_rotation", "Session volume as a multiple of float (needs 'float').")
+def float_rotation(f):
+    if "float" not in f.columns:
+        return pd.Series(np.nan, index=f.index)
+    fl = pd.to_numeric(f["float"], errors="coerce").replace(0, np.nan)
+    day = _group_key(f)
+    cum_vol = f["volume"].groupby(day).cumsum()
+    return cum_vol / fl
+
+
+# -- volatility contraction / expansion ----------------------------------
+@register("volatility_contraction", "Flag: 20-bar volatility below its 100-bar 20th percentile (squeeze).")
+def volatility_contraction(f):
+    vol = volatility_20(f)
+    thresh = vol.rolling(100).quantile(0.2)
+    return (vol < thresh).astype(int)
+
+
+@register("volatility_expansion", "Flag: 20-bar volatility above its 100-bar 80th percentile.")
+def volatility_expansion(f):
+    vol = volatility_20(f)
+    thresh = vol.rolling(100).quantile(0.8)
+    return (vol > thresh).astype(int)
+
+
+# -- liquidity sweep (futures opening-session behaviour) -----------------
+@register("liquidity_sweep", "Flag: swept prior-session extreme then closed back inside (stop run).")
+def liquidity_sweep(f):
+    day = _group_key(f)
+    prior_high = f["high"].groupby(day).cummax().groupby(day).shift(1)
+    prior_low = f["low"].groupby(day).cummin().groupby(day).shift(1)
+    swept_high = (f["high"] > prior_high) & (f["close"] < prior_high)
+    swept_low = (f["low"] < prior_low) & (f["close"] > prior_low)
+    return (swept_high | swept_low).astype(int)
+
+
 ALL_FEATURES = list(_REGISTRY.keys())
 
 FEATURE_GROUPS = {
     "momentum": ["returns_1", "momentum_5", "momentum_20", "rsi_14"],
-    "volatility": ["volatility_20", "atr_14", "range_pct"],
+    "volatility": ["volatility_20", "atr_14", "range_pct",
+                   "volatility_contraction", "volatility_expansion"],
     "volume": ["volume_avg_20", "rel_volume", "volume_z", "volume_exhaustion", "volume_absorption"],
     "time": ["minute_of_day", "is_opening_15m", "is_closing_30m"],
-    "structure": ["vwap_deviation", "opening_range_high", "opening_range_breakout", "failed_breakout"],
-    "liquidity": ["dollar_volume", "liquidity_20", "float_proxy", "premarket_volume"],
+    "structure": ["vwap_deviation", "vwap_reclaim", "vwap_rejection", "opening_range_high",
+                  "opening_range_breakout", "failed_breakout", "liquidity_sweep"],
+    "liquidity": ["dollar_volume", "liquidity_20", "float_proxy", "premarket_volume",
+                  "float_rotation"],
+    "relative": ["relative_strength", "sector_relative"],
     "regime": ["regime_trend", "regime_vol"],
 }
+

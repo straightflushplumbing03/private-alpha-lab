@@ -38,10 +38,11 @@ class StrategyRegistry:
         cfg["description"] = spec.description
         cfg["hypothesis"] = spec.hypothesis
         self.db.execute(
-            "INSERT INTO strategy_versions (strategy_key, version, config_json, config_hash) "
-            "VALUES (?,?,?,?)",
-            (spec.key, version, json.dumps(cfg, sort_keys=True), cfg_hash),
+            "INSERT INTO strategy_versions (strategy_key, version, family, config_json, config_hash) "
+            "VALUES (?,?,?,?,?)",
+            (spec.key, version, spec.family, json.dumps(cfg, sort_keys=True), cfg_hash),
         )
+
         new = self.db.query_one(
             "SELECT id FROM strategy_versions WHERE strategy_key=? AND version=?",
             (spec.key, version),

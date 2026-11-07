@@ -64,6 +64,8 @@ class StrategySpec:
     max_hold_bars: int = 60
     description: str = ""
     hypothesis: str = ""
+    family: str = "unclassified"
+    asset_class: str = "equity"
 
     @property
     def required_features(self) -> list[str]:
@@ -79,7 +81,10 @@ class StrategySpec:
             "stop_loss_pct": self.stop_loss_pct,
             "take_profit_pct": self.take_profit_pct,
             "max_hold_bars": self.max_hold_bars,
+            "family": self.family,
+            "asset_class": self.asset_class,
         }
+
 
     def config_hash(self) -> str:
         blob = json.dumps(self.config(), sort_keys=True, separators=(",", ":"))
@@ -97,7 +102,10 @@ class StrategySpec:
             max_hold_bars=int(cfg.get("max_hold_bars", 60)),
             description=description,
             hypothesis=hypothesis,
+            family=cfg.get("family", "unclassified"),
+            asset_class=cfg.get("asset_class", "equity"),
         )
+
 
     def entry_mask(self, features: pd.DataFrame) -> pd.Series:
         mask = pd.Series(True, index=features.index)

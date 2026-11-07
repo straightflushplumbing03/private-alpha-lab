@@ -26,7 +26,12 @@ jobs:
       - name: Safety invariant checks
         run: python -m pytest tests/test_safety_invariants.py -q
 
-      - name: CLI smoke test (init, seed, campaign)
+      - name: Platform verification (hard invariants)
+        env:
+          PAL_DATA_DIR: ${{ runner.temp }}/pal-verify
+        run: python scripts/verify_platform.py
+
+      - name: CLI smoke test (init, seed, campaign, forward, backup, verify)
         env:
           PAL_DATA_DIR: ${{ runner.temp }}/pal-ci
         run: |
@@ -34,4 +39,7 @@ jobs:
           python -m pal.cli create-user --email ci@pal.local --password 'ci-only-password'
           python -m pal.cli fetch --adapter synthetic --symbol MNQ --interval 5m --start 2024-01-01 --end 2024-02-01
           python -m pal.cli campaign --dataset 1 --no-generated
+          python -m pal.cli forward --dataset 1 --strategy fut_vwap_reversion
           python -m pal.cli backup
+          python -m pal.cli verify
+

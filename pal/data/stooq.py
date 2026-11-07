@@ -61,9 +61,15 @@ class StooqAdapter:
             symbol=symbol.upper(),
             asset_class="equity",
             interval="1d",
+            provider="stooq",
+            adapter_version="stooq-1",
             source_timestamp=frame["ts"].iloc[-1],
+            retrieved_at=pd.Timestamp.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
             coverage_start=frame["ts"].iloc[0],
             coverage_end=frame["ts"].iloc[-1],
+            requested_start=start, requested_end=end,
+            session="equity_regular",
+            exchange_tz="UTC (daily close)",
             row_count=len(frame),
             missing_bars=rep.missing_bars,
             completeness=completeness(len(frame), rep.missing_bars),
@@ -73,7 +79,10 @@ class StooqAdapter:
                 "corporate-action adjustment guarantee, no news. Not suitable for "
                 "the small-cap intraday universe."
             ),
+            warnings="; ".join(rep.warnings),
+            corporate_action="unadjusted (source does not guarantee adjustment)",
             version="stooq-1",
         )
+
         return MarketData(frame=frame, provenance=prov,
                           extras={"quality": rep.to_dict()})

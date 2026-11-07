@@ -55,6 +55,38 @@ def _bootstrap_ci(values: np.ndarray, *, n: int = 2000, alpha: float = 0.05,
     return lo, hi
 
 
+def block_bootstrap_ci(values: np.ndarray, *, block: int = 5, n: int = 2000,
+                       alpha: float = 0.05, seed: int = 12345) -> tuple[float, float]:
+    """Moving-block bootstrap CI for serially correlated trade sequences.
+
+    Trade P&L is frequently autocorrelated (streaks of wins or losses in one
+    regime). An i.i.d. bootstrap understates the uncertainty in that case. The
+    moving-block bootstrap resamples contiguous blocks of length ``block`` so
+    the within-block dependence is preserved.
+    """
+    values = np.asarray(values, dtype=float)
+    if values.size == 0:
+        return (0.0, 0.0)
+    if values.size == 1 or block <= 1:
+        return _bootstrap_ci(values, n=n, alpha=alpha, seed=seed)
+    block = min(block, values.size)
+    n_blocks = int(np.ceil(values.size / block))
+    max_start = values.size - block
+    rng = np.random.default_rng(seed)
+    starts = rng.integers(0, max_start + 1, size=(n, n_blocks))
+    offsets = np.arange(block)
+    means = np.empty(n)
+    for i in range(n):
+        idx = (starts[i][:, None] + offsets[None, :]).ravel()[:values.size]
+        means[i] = values[idx].mean()
+    lo = float(np.quantile(means, alpha / 2))
+    hi = float(np.quantile(means, 1 - alpha / 2))
+    return lo, hi
+
+
+MIN_TRADES_FOR_VALIDATION = 30
+
+
 def _max_drawdown(equity: np.ndarray) -> tuple[float, float]:
     if equity.size == 0:
         return 0.0, 0.0
@@ -111,7 +143,14 @@ def compute(trade_pnls: list[float], *, trade_returns_pct: list[float] | None = 
     lo, hi = _bootstrap_ci(pnls)
     m.expectancy_ci_low = lo
     m.expectancy_ci_high = hi
+    # Block bootstrap for serially correlated P&L; recorded alongside the
+    # i.i.d. interval so a reviewer can see when dependence widens it.
+    m.extra["expectancy_block_ci_low"], m.extra["expectancy_block_ci_high"] = \
+        block_bootstrap_ci(pnls)
+    m.extra["min_trades_for_validation"] = MIN_TRADES_FOR_VALIDATION
+    m.extra["meets_min_sample"] = bool(m.trades >= MIN_TRADES_FOR_VALIDATION)
     return m
+
 
 
 def _norm_cdf(x: float) -> float:

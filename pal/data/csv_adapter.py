@@ -24,6 +24,10 @@ _ALIASES = {
     "volume": {"volume", "vol", "v"},
     "vwap": {"vwap"},
     "transactions": {"transactions", "trades", "n"},
+    "benchmark_close": {"benchmark_close", "benchmark", "spy_close", "index_close"},
+    "sector_close": {"sector_close", "sector", "peer_close"},
+    "float": {"float", "shares_float", "free_float"},
+    "premarket_volume": {"premarket_volume", "premarket_vol", "pre_volume"},
 }
 
 
@@ -61,16 +65,22 @@ class CsvAdapter:
             asset_class="unknown",
             interval=interval,
             source_timestamp=frame["ts"].iloc[-1],
+            retrieved_at=pd.Timestamp.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
             coverage_start=frame["ts"].iloc[0],
             coverage_end=frame["ts"].iloc[-1],
+            requested_start=start, requested_end=end,
             row_count=len(frame),
             missing_bars=rep.missing_bars,
             completeness=completeness(len(frame), rep.missing_bars),
             license=self.license,
             limitations=self.limitations,
+            warnings="; ".join(rep.warnings),
+            corporate_action="unknown (user-supplied)",
             version="csv-1",
+            raw_hash=content_hash,
             content_hash=content_hash,
         )
+
         return MarketData(frame=frame, provenance=prov,
                           extras={"quality": rep.to_dict()})
 
@@ -91,7 +101,8 @@ class CsvAdapter:
         out["ts"] = pd.to_datetime(raw["ts"], utc=True).dt.strftime("%Y-%m-%dT%H:%M:%SZ")
         for col in ("open", "high", "low", "close", "volume"):
             out[col] = pd.to_numeric(raw[col], errors="coerce")
-        for opt in ("vwap", "transactions"):
+        for opt in ("vwap", "transactions", "benchmark_close", "sector_close",
+                    "float", "premarket_volume"):
             if opt in raw.columns:
                 out[opt] = pd.to_numeric(raw[opt], errors="coerce")
         return out

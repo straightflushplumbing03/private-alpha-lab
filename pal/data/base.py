@@ -23,19 +23,31 @@ class Provenance:
     symbol: str
     asset_class: str
     interval: str
+    provider: str | None = None
+    adapter_version: str | None = None
     source_timestamp: str | None = None
+    retrieved_at: str | None = None
     coverage_start: str | None = None
     coverage_end: str | None = None
+    requested_start: str | None = None
+    requested_end: str | None = None
+    session: str | None = None
+    exchange_tz: str | None = None
     row_count: int = 0
     missing_bars: int = 0
     completeness: float = 0.0
     license: str = ""
     limitations: str = ""
+    warnings: str = ""
+    corporate_action: str = "unadjusted"
+    raw_hash: str | None = None
+    normalized_hash: str | None = None
     version: str = "1"
     content_hash: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
 
 
 @dataclass

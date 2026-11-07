@@ -20,7 +20,7 @@ from flask import Flask, g, jsonify, request, send_from_directory
 
 from pal.api.dashboard import DashboardService
 from pal.api.services import ResearchService
-from pal.config import Settings, guard_live_trading
+from pal.config import Settings, assert_research_only
 from pal.db import Database
 from pal.logging_setup import configure as configure_logging
 from pal.logging_setup import get_logger
@@ -30,7 +30,7 @@ COOKIE_NAME = "pal_session"
 
 
 def create_app(db: Database, settings: Settings) -> Flask:
-    guard_live_trading(settings)
+    assert_research_only()
     settings.ensure_dirs()
     configure_logging(settings.logs_dir)
     log = get_logger()
@@ -246,7 +246,8 @@ def create_app(db: Database, settings: Settings) -> Flask:
     @require_auth
     def paper_runs():
         return jsonify({"runs": research.paper.list_runs(),
-                        "performance": research.paper.performance()})
+                        "performance": research.paper.performance(),
+                        "exposure": research.exposure()})
 
     @app.get("/api/paper/runs/<run_id>")
     @require_auth
@@ -270,6 +271,62 @@ def create_app(db: Database, settings: Settings) -> Flask:
             log.warning("paper run failed: %s", exc)
             return jsonify({"error": str(exc)}), 400
         return jsonify(out)
+
+    # -- forward observation (distinct from historical replay) -----------
+    @app.get("/api/paper/forward")
+    @require_auth
+    def forward_list():
+        return jsonify(research.forward_observations())
+
+    @app.post("/api/paper/forward")
+    @require_auth
+    @require_write
+    def forward_run():
+        body = request.get_json(silent=True) or {}
+        if not body.get("dataset_id") or not body.get("strategy_key"):
+            return jsonify({"error": "dataset_id and strategy_key are required"}), 400
+        try:
+            out = research.run_forward_observation(
+                dataset_id=int(body["dataset_id"]),
+                strategy_key=body["strategy_key"])
+        except Exception as exc:
+            log.warning("forward observation failed: %s", exc)
+            return jsonify({"error": str(exc)}), 400
+        return jsonify(out)
+
+    # -- experiments lifecycle / search history --------------------------
+    @app.get("/api/experiments/history")
+    @require_auth
+    def experiment_history():
+        return jsonify({"search_history": research.search_history(),
+                        "counts": research.experiments.counts()})
+
+    @app.post("/api/experiments/<run_id>/invalidate")
+    @require_auth
+    @require_write
+    def invalidate_experiment(run_id: str):
+        body = request.get_json(silent=True) or {}
+        reason = (body.get("reason") or "").strip()
+        if not reason:
+            return jsonify({"error": "a reason is required to invalidate"}), 400
+        try:
+            return jsonify(research.invalidate_experiment(run_id, reason))
+        except KeyError:
+            return jsonify({"error": "experiment not found"}), 404
+
+    # -- provider budget -------------------------------------------------
+    @app.get("/api/providers/budget")
+    @require_auth
+    def provider_budget():
+        return jsonify(research.provider_budget())
+
+    # -- universe --------------------------------------------------------
+    @app.get("/api/universe")
+    @require_auth
+    def universe():
+        return jsonify({"note": research.universe_note(),
+                        "symbols": research.universe.all_symbols()})
+
 
     # -- ranking ---------------------------------------------------------
     @app.get("/api/ranking")

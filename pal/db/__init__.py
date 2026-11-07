@@ -45,32 +45,48 @@ CREATE TABLE IF NOT EXISTS datasets (
     symbol TEXT NOT NULL,
     asset_class TEXT NOT NULL,
     source TEXT NOT NULL,
+    provider TEXT,
+    adapter_version TEXT,
     source_timestamp TEXT,
     fetched_at TEXT NOT NULL DEFAULT (datetime('now')),
+    retrieved_at TEXT,
     coverage_start TEXT,
     coverage_end TEXT,
+    requested_start TEXT,
+    requested_end TEXT,
     interval TEXT,
+    session TEXT,
+    exchange_tz TEXT,
     row_count INTEGER NOT NULL DEFAULT 0,
     missing_bars INTEGER NOT NULL DEFAULT 0,
     completeness REAL NOT NULL DEFAULT 0.0,
+    quality_json TEXT,
     license TEXT,
     limitations TEXT,
+    warnings TEXT,
+    corporate_action TEXT,
+    raw_hash TEXT,
+    normalized_hash TEXT,
     version TEXT NOT NULL DEFAULT '1',
     content_hash TEXT
 );
+
 
 CREATE TABLE IF NOT EXISTS bars (
     dataset_id INTEGER NOT NULL REFERENCES datasets(id) ON DELETE CASCADE,
     ts TEXT NOT NULL,
     open REAL, high REAL, low REAL, close REAL, volume REAL,
     vwap REAL, transactions INTEGER,
+    benchmark_close REAL, sector_close REAL, float REAL, premarket_volume REAL,
     PRIMARY KEY (dataset_id, ts)
 );
+
 
 CREATE TABLE IF NOT EXISTS strategy_versions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     strategy_key TEXT NOT NULL,
     version INTEGER NOT NULL,
+    family TEXT,
     config_json TEXT NOT NULL,
     config_hash TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -78,6 +94,9 @@ CREATE TABLE IF NOT EXISTS strategy_versions (
 );
 
 -- One row per backtest. Failed and inconclusive experiments are preserved.
+-- This table is append-only (enforced by triggers below): rows are never
+-- deleted and their identity/metric columns can never be rewritten. Only the
+-- lifecycle columns (status, termination_reason, completed_at) may advance.
 CREATE TABLE IF NOT EXISTS experiments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     run_id TEXT NOT NULL UNIQUE,
@@ -91,11 +110,59 @@ CREATE TABLE IF NOT EXISTS experiments (
     oos_metrics_json TEXT,
     fold_metrics_json TEXT,
     deflated_json TEXT,
+    validation_json TEXT,
+    execution_json TEXT,
     status TEXT NOT NULL DEFAULT 'completed',
+    termination_reason TEXT,
     notes TEXT,
     code_version TEXT,
+    software_version TEXT,
+    git_commit TEXT,
+    data_provider TEXT,
+    dataset_hash TEXT,
+    param_hash TEXT,
+    started_at TEXT,
+    completed_at TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- Append-only lifecycle event stream for experiments (status transitions,
+-- invalidation reasons, termination). Never updated or deleted.
+CREATE TABLE IF NOT EXISTS experiment_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    experiment_id INTEGER NOT NULL REFERENCES experiments(id),
+    event TEXT NOT NULL,
+    detail TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Provider usage ledger for the strict data budget. Every outbound provider
+-- call is recorded so usage and estimated cost are visible and can be capped.
+CREATE TABLE IF NOT EXISTS provider_usage (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    provider TEXT NOT NULL,
+    ts TEXT NOT NULL DEFAULT (datetime('now')),
+    endpoint TEXT,
+    requests INTEGER NOT NULL DEFAULT 0,
+    rows_returned INTEGER NOT NULL DEFAULT 0,
+    credits_used REAL NOT NULL DEFAULT 0.0,
+    estimated_cost REAL NOT NULL DEFAULT 0.0,
+    note TEXT
+);
+
+-- Forward paper observation runs are kept distinct from historical replay.
+CREATE TABLE IF NOT EXISTS forward_observations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id TEXT NOT NULL UNIQUE,
+    strategy_key TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    feed TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'running',
+    observation_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 
 CREATE TABLE IF NOT EXISTS trades (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -159,7 +226,97 @@ CREATE TABLE IF NOT EXISTS schema_meta (
     key TEXT PRIMARY KEY,
     value TEXT
 );
+
+-- Point-in-time universe membership. A symbol is a member as of a date when
+-- effective_from <= date <= effective_to (or effective_to is null). Delisted
+-- and renamed symbols drop out at the right time, so the universe is not
+-- survivorship-biased.
+CREATE TABLE IF NOT EXISTS universe_membership (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    symbol TEXT NOT NULL,
+    effective_from TEXT NOT NULL,
+    effective_to TEXT,
+    reason TEXT NOT NULL DEFAULT 'listed'
+);
 """
+
+
+# Triggers are created after migrations so column references always resolve.
+# They enforce append-only audit behaviour at the database level.
+TRIGGERS = """
+CREATE TRIGGER IF NOT EXISTS experiments_no_delete
+BEFORE DELETE ON experiments
+BEGIN
+    SELECT RAISE(ABORT, 'experiments are append-only and cannot be deleted');
+END;
+
+CREATE TRIGGER IF NOT EXISTS experiments_no_identity_update
+BEFORE UPDATE ON experiments
+WHEN OLD.run_id IS NOT NEW.run_id
+  OR OLD.strategy_key IS NOT NEW.strategy_key
+  OR OLD.strategy_version IS NOT NEW.strategy_version
+  OR OLD.dataset_id IS NOT NEW.dataset_id
+  OR OLD.params_json IS NOT NEW.params_json
+  OR OLD.split_json IS NOT NEW.split_json
+  OR OLD.costs_json IS NOT NEW.costs_json
+  OR OLD.metrics_json IS NOT NEW.metrics_json
+  OR OLD.dataset_hash IS NOT NEW.dataset_hash
+  OR OLD.param_hash IS NOT NEW.param_hash
+  OR OLD.git_commit IS NOT NEW.git_commit
+  OR OLD.created_at IS NOT NEW.created_at
+BEGIN
+    SELECT RAISE(ABORT, 'experiment identity and metric columns are immutable');
+END;
+
+CREATE TRIGGER IF NOT EXISTS experiment_events_no_update
+BEFORE UPDATE ON experiment_events
+BEGIN
+    SELECT RAISE(ABORT, 'experiment_events is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS experiment_events_no_delete
+BEFORE DELETE ON experiment_events
+BEGIN
+    SELECT RAISE(ABORT, 'experiment_events is append-only');
+END;
+"""
+
+
+# Additive migrations for databases created by an earlier schema version.
+# Each entry adds a column to an existing table when it is absent. Adding a
+# column never rewrites existing rows, so historical records are preserved.
+_COLUMN_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
+    "experiments": [
+        ("validation_json", "TEXT"),
+        ("execution_json", "TEXT"),
+        ("termination_reason", "TEXT"),
+        ("software_version", "TEXT"),
+        ("git_commit", "TEXT"),
+        ("data_provider", "TEXT"),
+        ("dataset_hash", "TEXT"),
+        ("param_hash", "TEXT"),
+        ("started_at", "TEXT"),
+        ("completed_at", "TEXT"),
+    ],
+    "strategy_versions": [
+        ("family", "TEXT"),
+    ],
+    "datasets": [
+        ("provider", "TEXT"),
+        ("adapter_version", "TEXT"),
+        ("retrieved_at", "TEXT"),
+        ("session", "TEXT"),
+        ("exchange_tz", "TEXT"),
+        ("requested_start", "TEXT"),
+        ("requested_end", "TEXT"),
+        ("quality_json", "TEXT"),
+        ("raw_hash", "TEXT"),
+        ("normalized_hash", "TEXT"),
+        ("corporate_action", "TEXT"),
+        ("warnings", "TEXT"),
+    ],
+}
+
 
 
 class Database:
@@ -178,10 +335,28 @@ class Database:
     def initialize(self) -> None:
         with self.connect() as conn:
             conn.executescript(SCHEMA)
+            self._migrate(conn)
+            conn.executescript(TRIGGERS)
+
+    @staticmethod
+    def _migrate(conn: sqlite3.Connection) -> None:
+        """Add missing columns to tables created by an earlier schema version.
+
+        Only additive changes are made, so historical rows are never rewritten
+        or lost. Columns that already exist are skipped.
+        """
+        for table, columns in _COLUMN_MIGRATIONS.items():
+            existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+            if not existing:
+                continue
+            for name, decl in columns:
+                if name not in existing:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
 
     def execute(self, sql: str, params: Sequence = ()) -> None:
         with self.connect() as conn:
             conn.execute(sql, params)
+
 
     def executemany(self, sql: str, rows: Iterable[Sequence]) -> None:
         with self.connect() as conn:

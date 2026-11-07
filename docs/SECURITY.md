@@ -3,12 +3,16 @@
 ## No live trading — by construction
 
 - There is **no broker client and no order-routing code** in this repository.
-- `config.guard_live_trading()` raises at startup unless `PAL_ALLOW_LIVE_TRADING`
-  is explicitly `true`. The default is `false`.
-- The paper-trading module only simulates fills against recorded bars. It never
-  opens a network connection.
+- There is **no configuration switch** that can enable live trading. Any former
+  live-trading override has been removed entirely.
+- `config.assert_research_only()` aborts startup if a broker SDK ever appears in
+  the environment. It is a tripwire that can only abort; it never grants
+  permission.
+- The historical paper simulator only replays recorded bars. It never opens a
+  network connection.
 - `tests/test_safety_invariants.py` fails the build if a broker symbol, a
   hard-coded secret, or a cross-project dependency is ever introduced.
+
 
 ## Authentication
 
