@@ -110,7 +110,7 @@ def test_lookahead_detects_a_planted_leak():
         assert verdict["checked"] and not verdict["causal"]
         assert verdict["first_divergence_bar"] is not None
     finally:
-        feat.registry().pop("future_peek_test", None)
+        feat.unregister("future_peek_test")
 
 
 def test_causal_feature_passes_detector():

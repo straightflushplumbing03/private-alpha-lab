@@ -126,3 +126,29 @@ def test_forward_observer_has_no_order_or_broker_paths():
                   "alpaca", "tradier", "ibapi", "ib_insync"):
         assert token not in text, f"forward observer must not reference {token}"
 
+
+def test_every_library_feature_is_causal():
+    """No feature in the library may use future information.
+
+    This is a guard-rail: adding a leaky feature (a centred average, a future
+    return, a whole-series normalisation) fails the build rather than silently
+    inflating every backtest.
+    """
+    from pal.backtest.lookahead import audit_features
+    from pal.data.service import get_adapter
+
+    frame = get_adapter("synthetic").fetch(
+        "MNQ", interval="5m", start="2024-01-01", end="2024-03-01").frame
+    report = audit_features(frame)
+    assert report["features_checked"] > 0
+    assert report["clean"], f"look-ahead leakage in: {report['leaks']}"
+
+
+def test_futures_pnl_applies_the_contract_multiplier():
+    """A 1-point move must be worth the contract multiplier, not 1."""
+    from pal.data.futures import point_value
+
+    assert point_value("MNQ") == 2.0
+    assert point_value("ES") == 50.0
+    assert point_value("AAPL") == 1.0  # equities are unscaled
+

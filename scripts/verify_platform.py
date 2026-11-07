@@ -161,6 +161,52 @@ def main() -> int:
                           "note": u.coverage_note()}
     print(json.dumps(report["universe"], indent=2))
 
+    # 8. Research integrity: no look-ahead leakage, futures P&L uses the
+    #    contract multiplier, and the audit tables are append-only at the DB level.
+    _section("research integrity")
+    from pal.backtest.lookahead import audit_features
+    from pal.data.futures import contract_for
+    md = get_adapter("synthetic").fetch("MNQ", interval="5m",
+                                        start="2024-01-01", end="2024-03-01")
+    la = audit_features(md.frame)
+    triggers = {r["name"] for r in db.query(
+        "SELECT name FROM sqlite_master WHERE type='trigger'")}
+    required_triggers = {"trades_no_delete", "provider_usage_no_delete",
+                         "event_log_no_delete", "forward_observations_no_delete",
+                         "dataset_versions_no_delete"}
+    report["research_integrity"] = {
+        "features_checked": la["features_checked"],
+        "lookahead_clean": la["clean"],
+        "mnq_multiplier": contract_for("MNQ").multiplier,
+        "append_only_triggers_present": sorted(required_triggers & triggers),
+    }
+    print(json.dumps(report["research_integrity"], indent=2))
+    if not la["clean"]:
+        hard_fail.append(f"look-ahead leakage detected: {la['leaks']}")
+    if not required_triggers <= triggers:
+        hard_fail.append("append-only audit triggers missing")
+
+    # 9. HTTP security headers on the dashboard.
+    _section("http security headers")
+    from pal.api.app import create_app
+    from pal.config import Settings
+    app = create_app(db, Settings(data_dir=tmp, auth_required=False))
+    app.config.update(TESTING=True)
+    resp = app.test_client().get("/api/health")
+    csp = resp.headers.get("Content-Security-Policy", "")
+    headers_ok = ("script-src 'self'" in csp
+                  and resp.headers.get("X-Content-Type-Options") == "nosniff"
+                  and resp.headers.get("X-Frame-Options") == "DENY")
+    report["security_headers"] = {
+        "csp": csp,
+        "x_content_type_options": resp.headers.get("X-Content-Type-Options"),
+        "x_frame_options": resp.headers.get("X-Frame-Options"),
+        "ok": headers_ok,
+    }
+    print(json.dumps(report["security_headers"], indent=2))
+    if not headers_ok:
+        hard_fail.append("security headers missing or relaxed")
+
     report["hard_failures"] = hard_fail
     report["live_trading"] = False
 

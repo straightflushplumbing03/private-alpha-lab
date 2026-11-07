@@ -84,6 +84,8 @@ python -m pal.cli history                    # experiment counts + full search h
 python -m pal.cli invalidate --run-id R --reason "..." # invalidate (keeps the record)
 python -m pal.cli budget                     # provider spend and caps
 python -m pal.cli rank                       # rank all stored experiments
+python -m pal.cli futures --root MNQ --start 2024-01-01 --end 2024-12-31  # contract specs + rolls
+python -m pal.cli lookahead --dataset N      # audit features for look-ahead leakage
 python -m pal.cli backup --keep 10           # snapshot + integrity verification
 python -m pal.cli verify                     # platform readiness report
 python -m pal.cli seed                       # load demo datasets

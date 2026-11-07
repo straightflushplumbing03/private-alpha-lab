@@ -39,6 +39,11 @@ def registry() -> dict[str, FeatureSpec]:
     return dict(_REGISTRY)
 
 
+def unregister(name: str) -> None:
+    """Remove a feature. Intended for experimental features in tests."""
+    _REGISTRY.pop(name, None)
+
+
 def compute(frame: pd.DataFrame, names: list[str]) -> pd.DataFrame:
     """Return a frame of the requested features, indexed like ``frame``."""
     out = pd.DataFrame(index=frame.index)

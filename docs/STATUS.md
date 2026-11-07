@@ -23,13 +23,28 @@ and tested from what is built but not proven, and from what is blocked.
    multiple-testing safeguards.
 6. **Paper-trading architecture** — historical replay and forward observation,
    separated and labelled; no live order routing.
-7. **Automated tests** — **120 passing** locally and in CI
+7. **Automated tests** — **157 passing** locally and in CI
    (`.github/workflows/verify.yml`, green on `pal/platform`).
 8. **Setup and deployment instructions** — `docs/DEPLOYMENT.md`, `README.md`.
 9. **Provider spend protection** — paid providers disabled and capped at zero by
    default; verified by `tests/test_hardening.py` and `scripts/verify_platform.py`.
 10. **Equities and futures tested independently** — `run_campaign` selects
     hypotheses by asset class; verified on synthetic datasets for both.
+11. **Futures contract realism** — `pal/data/futures.py` records standard CME
+    specs (multiplier, tick size/value, roll schedule) for MNQ/MES/NQ/ES and
+    others. Backtests and paper runs apply the **contract multiplier**, so a
+    1-point MNQ move is \$2, not \$1. The multiplier and the contract spec are
+    recorded in every experiment's execution assumptions. Exposed via
+    `pal.cli futures` and `GET /api/futures`.
+12. **Look-ahead guard** — `pal/backtest/lookahead.py` recomputes each feature on
+    the full frame and on the frame truncated at bar *t* and compares the value
+    at *t*. All 33 library features are verified causal; a planted leak is
+    caught. A guard-rail test fails the build if a leaky feature is added.
+    Exposed via `pal.cli lookahead`.
+13. **Regime attribution** — `pal/backtest/regimes.py` labels every bar with a
+    causal regime (trend up/down, range low/high vol) and attributes
+    train+validation trades to the regime in force at entry. A strategy whose
+    trades concentrate in one regime is flagged `regime_concentrated` in ranking.
 
 ## Built but not proven on real data
 
@@ -59,6 +74,10 @@ and tested from what is built but not proven, and from what is blocked.
 4. **The exchange calendar is small and bounded** (`pal/data/calendar.py`). It is
    not a licensed trading calendar.
 5. **Float is not point-in-time.** `yfinance` returns the current float only.
+6. **Futures prices are a continuous front-month series, not roll-stitched.**
+   The adapter records the roll schedule but does not apply it, so small
+   discontinuities remain at each roll. Contract specs are the standard CME
+   values recorded in code, not a live exchange rulebook.
 
 ## Explicitly out of scope (by directive)
 

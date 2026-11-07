@@ -40,6 +40,8 @@ jobs:
           python -m pal.cli fetch --adapter synthetic --symbol MNQ --interval 5m --start 2024-01-01 --end 2024-02-01
           python -m pal.cli campaign --dataset 1 --no-generated
           python -m pal.cli forward --dataset 1 --strategy fut_vwap_reversion
+          python -m pal.cli futures --root MNQ --start 2024-01-01 --end 2024-12-31
+          python -m pal.cli lookahead --dataset 1
           python -m pal.cli backup
           python -m pal.cli verify
 

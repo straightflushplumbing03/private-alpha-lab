@@ -90,14 +90,34 @@ cap. Defaults: paid disabled, monthly cap 0. Every paid call is recorded in
 `tests/test_hardening.py` adds 25 targeted tests: append-only enforcement,
 lifecycle, budget enforcement, forward-observation isolation, session-aware
 quality, point-in-time universe, purge/embargo, sensitivity, block bootstrap and
-asset-class separation. Full suite: **120 passing**.
+asset-class separation. `tests/test_hardening_security.py` adds the security
+hardening tests. `tests/test_futures_regimes.py` adds futures-spec, multiplier,
+look-ahead and regime tests. Full suite: **157 passing**.
+
+## Second hardening pass (data realism, look-ahead, regimes)
+
+- **Futures P&L correctness.** Futures prices are quoted in points; a 1-point
+  move is worth the contract multiplier. The engine and the paper simulator now
+  apply it (MNQ = \$2/point, ES = \$50/point); equities are unscaled. Previously
+  every futures result was understated by the multiplier. `pal/data/futures.py`
+  holds the standard CME specs and the roll schedule.
+- **Continuous-series honesty.** Yahoo serves a continuous front-month series
+  that is not roll-stitched. The adapter records this as a limitation and never
+  claims the rolls were applied.
+- **Look-ahead detection.** `pal/backtest/lookahead.py` is a behavioural check,
+  not a code review: it recomputes a feature on the full frame and on the frame
+  truncated at bar *t*. Any difference means the feature saw the future.
+- **Regime attribution.** A single aggregate expectancy can hide the fact that
+  all profit came from one regime. `pal/backtest/regimes.py` attributes trades to
+  causal regimes and ranking flags a strategy that leans on one.
 
 ## Verification
 
 `scripts/verify_platform.py` exercises the real code paths and reports honestly.
 Run it with `python scripts/verify_platform.py`. It exits non-zero if a hard
-invariant breaks (a live-trading path appears, or a paid provider is reachable
-without approval). It is wired into CI.
+invariant breaks (a live-trading path appears, a paid provider is reachable
+without approval, a feature leaks the future, an append-only trigger is missing,
+or the dashboard's security headers are relaxed). It is wired into CI.
 
 ## Known limitations (not fixed here)
 
