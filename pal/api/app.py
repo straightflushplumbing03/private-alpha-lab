@@ -58,8 +58,10 @@ def create_app(db: Database, settings: Settings) -> Flask:
         origin = request.headers.get("Origin")
         if not origin:
             return True
-        host = request.host
-        return urlparse(origin).netloc == host
+        allowed = {request.host}
+        extra = {o.strip() for o in settings.allowed_origins.split(",") if o.strip()}
+        allowed |= extra
+        return urlparse(origin).netloc in allowed
 
     def require_auth(fn):
         @wraps(fn)
@@ -81,6 +83,31 @@ def create_app(db: Database, settings: Settings) -> Flask:
                 return jsonify({"error": "cross-origin request rejected"}), 403
             return fn(*args, **kwargs)
         return wrapper
+
+    @app.after_request
+    def security_headers(resp):
+        """Apply a restrictive security-header set to every response.
+
+        ``style-src 'unsafe-inline'`` is required because the dashboard markup
+        uses inline ``style`` attributes for layout; ``script-src 'self'`` is
+        not relaxed — all JavaScript is served from ``/assets``.
+        """
+        resp.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data:; connect-src 'self'; base-uri 'self'; "
+            "form-action 'self'; frame-ancestors 'none'; object-src 'none'",
+        )
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("X-Frame-Options", "DENY")
+        resp.headers.setdefault("Referrer-Policy", "no-referrer")
+        resp.headers.setdefault(
+            "Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+        resp.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+        if request.is_secure or request.headers.get("X-Forwarded-Proto") == "https":
+            resp.headers.setdefault(
+                "Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        return resp
 
     # -- health (unauthenticated, reveals nothing sensitive) ------------
     @app.get("/api/health")
@@ -110,7 +137,8 @@ def create_app(db: Database, settings: Settings) -> Flask:
         resp = jsonify({"ok": True, "email": result.email, "role": result.role,
                         "token": result.token})
         resp.set_cookie(COOKIE_NAME, result.token, httponly=True, samesite="Strict",
-                        secure=False, max_age=settings.session_ttl_seconds)
+                        secure=settings.secure_cookies,
+                        max_age=settings.session_ttl_seconds)
         return resp
 
     @app.post("/api/logout")

@@ -72,6 +72,19 @@ CREATE TABLE IF NOT EXISTS datasets (
 );
 
 
+-- Append-only history of dataset provenance. ``datasets`` holds the current
+-- row per name; this table keeps every prior provenance snapshot so re-fetching
+-- a dataset name never destroys the earlier record of what was downloaded.
+CREATE TABLE IF NOT EXISTS dataset_versions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    dataset_id INTEGER NOT NULL REFERENCES datasets(id),
+    version TEXT NOT NULL,
+    provenance_json TEXT NOT NULL,
+    content_hash TEXT,
+    archived_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+
 CREATE TABLE IF NOT EXISTS bars (
     dataset_id INTEGER NOT NULL REFERENCES datasets(id) ON DELETE CASCADE,
     ts TEXT NOT NULL,
@@ -279,6 +292,64 @@ BEFORE DELETE ON experiment_events
 BEGIN
     SELECT RAISE(ABORT, 'experiment_events is append-only');
 END;
+
+-- The audit trail is append-only at the database level, not only in code.
+-- Experiment results (trades), the provider spending ledger, the security event
+-- log and forward observations can never be deleted or rewritten.
+
+CREATE TRIGGER IF NOT EXISTS trades_no_delete
+BEFORE DELETE ON trades
+BEGIN
+    SELECT RAISE(ABORT, 'trades are an append-only research record and cannot be deleted');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trades_no_update
+BEFORE UPDATE ON trades
+BEGIN
+    SELECT RAISE(ABORT, 'trades are an append-only research record and cannot be modified');
+END;
+
+CREATE TRIGGER IF NOT EXISTS provider_usage_no_delete
+BEFORE DELETE ON provider_usage
+BEGIN
+    SELECT RAISE(ABORT, 'the provider usage ledger is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS provider_usage_no_update
+BEFORE UPDATE ON provider_usage
+BEGIN
+    SELECT RAISE(ABORT, 'the provider usage ledger is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS event_log_no_delete
+BEFORE DELETE ON event_log
+BEGIN
+    SELECT RAISE(ABORT, 'the security event log is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS event_log_no_update
+BEFORE UPDATE ON event_log
+BEGIN
+    SELECT RAISE(ABORT, 'the security event log is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS forward_observations_no_delete
+BEFORE DELETE ON forward_observations
+BEGIN
+    SELECT RAISE(ABORT, 'forward observations are append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS dataset_versions_no_delete
+BEFORE DELETE ON dataset_versions
+BEGIN
+    SELECT RAISE(ABORT, 'dataset provenance history is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS dataset_versions_no_update
+BEFORE UPDATE ON dataset_versions
+BEGIN
+    SELECT RAISE(ABORT, 'dataset provenance history is append-only');
+END;
 """
 
 
@@ -314,6 +385,7 @@ _COLUMN_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("normalized_hash", "TEXT"),
         ("corporate_action", "TEXT"),
         ("warnings", "TEXT"),
+        ("provenance_json", "TEXT"),
     ],
 }
 

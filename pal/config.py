@@ -66,6 +66,17 @@ class Settings:
     login_lockout_seconds: int = field(
         default_factory=lambda: _env_int("PAL_LOGIN_LOCKOUT_SECONDS", 900)
     )
+    # Mark the session cookie Secure. Modern browsers treat http://localhost as
+    # a trustworthy origin, so the default keeps local development working while
+    # still refusing to send the cookie over plain HTTP to a real host.
+    secure_cookies: bool = field(
+        default_factory=lambda: _env_bool("PAL_SECURE_COOKIES", True)
+    )
+    # Optional extra allowed Origin hosts for state-changing requests (comma
+    # separated). Same-origin is always allowed; this is for reverse proxies.
+    allowed_origins: str = field(
+        default_factory=lambda: os.environ.get("PAL_ALLOWED_ORIGINS", "")
+    )
 
     # Data providers
     data_provider: str = field(

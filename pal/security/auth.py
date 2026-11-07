@@ -56,11 +56,22 @@ class AuthService:
         return int(row["id"])
 
     def set_password(self, email: str, password: str) -> None:
+        email = email.strip().lower()
         self.db.execute(
             "UPDATE users SET password_hash=? WHERE email=?",
-            (hash_password(password), email.strip().lower()),
+            (hash_password(password), email),
         )
-        self.log_event("info", "password_changed", f"email={email.strip().lower()}")
+        # Changing a password revokes every existing session for that user, so a
+        # stolen or shared session cannot survive a credential reset.
+        row = self.db.query_one("SELECT id FROM users WHERE email=?", (email,))
+        if row:
+            self.revoke_sessions(int(row["id"]))
+        self.log_event("info", "password_changed", f"email={email}")
+
+    def revoke_sessions(self, user_id: int) -> int:
+        with self.db.connect() as conn:
+            cur = conn.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+            return cur.rowcount
 
     def user_count(self) -> int:
         row = self.db.query_one("SELECT COUNT(*) AS n FROM users")
@@ -94,6 +105,9 @@ class AuthService:
             return AuthResult(False, reason="Invalid email or password.")
         token = new_token()
         now = time.time()
+        # Rotate: drop this user's other sessions on login so only the newest
+        # session is valid. A leaked old cookie stops working immediately.
+        self.revoke_sessions(int(row["id"]))
         self.db.execute(
             "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) "
             "VALUES (?,?,?,?)",

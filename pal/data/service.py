@@ -96,6 +96,19 @@ class MarketDataService:
         prov = md.provenance
         quality = md.extras.get("quality", {})
         with self.db.connect() as conn:
+            # Archive the provenance of the row we are about to overwrite so a
+            # re-fetch of the same dataset name never erases the earlier record.
+            prior = conn.execute(
+                "SELECT version, provenance_json, content_hash FROM datasets "
+                "WHERE name=?", (name,)).fetchone()
+            if prior is not None:
+                conn.execute(
+                    "INSERT INTO dataset_versions "
+                    "(dataset_id, version, provenance_json, content_hash) "
+                    "SELECT id, ?, ?, ? FROM datasets WHERE name=?",
+                    (prior["version"], prior["provenance_json"],
+                     prior["content_hash"], name),
+                )
             conn.execute(
                 """INSERT INTO datasets
                    (name, symbol, asset_class, source, provider, adapter_version,
@@ -103,8 +116,9 @@ class MarketDataService:
                     requested_start, requested_end, interval, session, exchange_tz,
                     row_count, missing_bars, completeness, quality_json,
                     license, limitations, warnings, corporate_action,
-                    raw_hash, normalized_hash, version, content_hash)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    raw_hash, normalized_hash, version, content_hash,
+                    provenance_json)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                    ON CONFLICT(name) DO UPDATE SET
                      source=excluded.source,
                      provider=excluded.provider,
@@ -126,6 +140,7 @@ class MarketDataService:
                      raw_hash=excluded.raw_hash,
                      normalized_hash=excluded.normalized_hash,
                      content_hash=excluded.content_hash,
+                     provenance_json=excluded.provenance_json,
                      fetched_at=datetime('now')""",
                 (name, prov.symbol, prov.asset_class, prov.source, prov.provider,
                  prov.adapter_version, prov.source_timestamp, prov.retrieved_at,
@@ -134,7 +149,8 @@ class MarketDataService:
                  prov.row_count, prov.missing_bars, prov.completeness,
                  json.dumps(quality), prov.license, prov.limitations, prov.warnings,
                  prov.corporate_action, prov.raw_hash, prov.normalized_hash,
-                 prov.version, prov.content_hash),
+                 prov.version, prov.content_hash,
+                 json.dumps(prov.to_dict(), sort_keys=True)),
             )
             row = conn.execute("SELECT id FROM datasets WHERE name=?", (name,)).fetchone()
             dataset_id = int(row["id"])
