@@ -60,7 +60,7 @@ def main() -> int:
     # 2. Data adapters and their real availability.
     _section("market data adapters")
     adapters = {}
-    for name in ("synthetic", "stooq", "csv"):
+    for name in ("synthetic", "stooq", "csv", "yfinance"):
         try:
             get_adapter(name, **({"path": "x.csv"} if name == "csv" else {}))
             adapters[name] = "available"

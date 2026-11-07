@@ -43,3 +43,15 @@ jobs:
           python -m pal.cli backup
           python -m pal.cli verify
 
+      # Informational only: depends on Yahoo being reachable, so it must not
+      # gate the build. The offline unit tests in tests/test_yfinance.py are the
+      # real gate for the adapter's parsing and provenance logic.
+      - name: Live yfinance smoke test (informational)
+        continue-on-error: true
+        env:
+          PAL_DATA_DIR: ${{ runner.temp }}/pal-live
+        run: |
+          python -m pal.cli init
+          python -m pal.cli fetch --adapter yfinance --symbol AAPL --interval 1d \
+            --start 2026-09-01 --end 2026-11-01 || echo "yfinance unreachable (expected sometimes)"
+

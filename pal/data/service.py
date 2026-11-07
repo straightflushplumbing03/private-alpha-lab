@@ -21,9 +21,10 @@ from pal.data.budget import PAID_PROVIDERS, ProviderBudget
 from pal.data.csv_adapter import CsvAdapter
 from pal.data.stooq import StooqAdapter
 from pal.data.synthetic import SyntheticAdapter
+from pal.data.yfinance_adapter import YfinanceAdapter
 from pal.db import Database
 
-FREE_ADAPTERS = {"synthetic", "csv", "stooq"}
+FREE_ADAPTERS = {"synthetic", "csv", "stooq", "yfinance"}
 PAID_ADAPTERS = {
     "alpha_vantage": "alpha_vantage",
     "polygon": "polygon",
@@ -48,6 +49,11 @@ def get_adapter(name: str, **kwargs):
         return SyntheticAdapter()
     if name == "stooq":
         return StooqAdapter()
+    if name == "yfinance":
+        return YfinanceAdapter(
+            include_float=bool(kwargs.get("include_float", False)),
+            include_premarket=bool(kwargs.get("include_premarket", False)),
+            benchmark=kwargs.get("benchmark"))
     if name == "csv":
         if "path" not in kwargs:
             raise ValueError("csv adapter requires a path")
@@ -223,4 +229,18 @@ class MarketDataService:
             "requires_credentials": False,
             "note": "Daily equities; needs outbound HTTPS.",
         })
+        try:
+            import yfinance  # noqa: F401
+            yf_ok = True
+        except Exception:
+            yf_ok = False
+        status.append({
+            "source": "yfinance",
+            "available": yf_ok and http_ok,
+            "requires_credentials": False,
+            "note": ("Free Yahoo data (equities + index futures, daily and "
+                     "intraday, optional float/premarket). Unofficial, no SLA; "
+                     "private research use only. Install with `pip install yfinance`."),
+        })
         return status
+

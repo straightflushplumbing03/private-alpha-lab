@@ -73,7 +73,10 @@ def cmd_fetch(args) -> int:
     svc = MarketDataService(db)
     dataset_id, md = svc.fetch_and_store(
         args.adapter, args.symbol, interval=args.interval,
-        start=args.start, end=args.end)
+        start=args.start, end=args.end,
+        include_float=getattr(args, "float", False),
+        include_premarket=getattr(args, "premarket", False),
+        benchmark=getattr(args, "benchmark", None))
     print(json.dumps({
         "dataset_id": dataset_id,
         "provenance": md.provenance.to_dict(),
@@ -275,11 +278,18 @@ def build_parser() -> argparse.ArgumentParser:
     cu.set_defaults(func=cmd_create_user)
 
     f = sub.add_parser("fetch", help="fetch and store a dataset")
-    f.add_argument("--adapter", required=True, choices=["synthetic", "stooq", "csv"])
+    f.add_argument("--adapter", required=True,
+                   choices=["synthetic", "stooq", "csv", "yfinance"])
     f.add_argument("--symbol", required=True)
     f.add_argument("--interval", default="1d")
     f.add_argument("--start", default="2024-01-01")
     f.add_argument("--end", default="2024-06-01")
+    f.add_argument("--float", action="store_true",
+                   help="yfinance only: attach current float")
+    f.add_argument("--premarket", action="store_true",
+                   help="yfinance only: include extended-hours bars")
+    f.add_argument("--benchmark", default=None,
+                   help="yfinance only: attach a benchmark close column")
     f.set_defaults(func=cmd_fetch)
 
     c = sub.add_parser("campaign", help="run a discovery campaign on a dataset")

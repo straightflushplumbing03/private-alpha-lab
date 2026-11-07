@@ -5,11 +5,36 @@ it has and what it does not.
 
 ## Adapters
 
-| Adapter | Asset classes | Granularity | Needs network | Notes |
-|---|---|---|---|---|
-| `synthetic` | any | any | no | Deterministic generated series. Always available. |
-| `stooq` | US equities | daily only | yes | Free daily OHLCV. Refuses intraday requests. |
-| `csv` | any | any | no | User-supplied file. Content hashed. |
+| Source | Key | Asset classes | Intervals | Float | Premarket | News | Notes |
+|---|---|---|---|---|---|---|---|
+| `synthetic` | none | equities, futures | any | no | no | no | Offline; deterministic. Default. |
+| `yfinance` | none | equities, index futures | 1m–1wk | yes | yes | yes | Free, unofficial Yahoo data. Not for redistribution. |
+| `csv` | none | any | any | yes (column) | yes (column) | yes (column) | You supply the file. |
+| `stooq` | none | equities | 1d | no | no | no | Free; daily only. |
+
+Paid providers (`polygon`, `alpha_vantage`, `finnhub`, `alpaca`, `databento`,
+`massive`) are **not implemented** and are refused by `get_adapter`.
+
+### yfinance (free, no key)
+
+```bash
+pip install yfinance
+python -m pal.cli fetch --adapter yfinance --symbol MNQ --interval 5m \
+  --start 2026-11-01 --end 2026-11-07
+python -m pal.cli fetch --adapter yfinance --symbol ABCD --interval 5m \
+  --start 2026-11-03 --end 2026-11-07 --float --premarket --benchmark SPY
+```
+
+- Futures roots (`MNQ`, `MES`, `NQ`, `ES`, `YM`, `RTY`, ...) map to Yahoo's `=F`
+  form automatically and are classified `futures` with the CME session.
+- `--float` attaches the **current** float to every bar. It is **not
+  point-in-time** and is wrong for bars after a share-count change. The
+  provenance says so.
+- `--premarket` includes extended-hours bars; completeness is then reported
+  without a regular-session grid, because those bars legitimately sit outside it.
+- `--benchmark SYM` attaches a `benchmark_close` column for relative-strength
+  features. It is a proxy, not a sector-matched index.
+- Intraday history is short (1m ≈ 7 days, 5m ≈ 60 days). Daily history is long.
 
 Add an adapter by subclassing `pal.data.base.Adapter` and registering it in
 `pal.data.service.get_adapter`.
@@ -45,21 +70,24 @@ that fails quality checks is stored but flagged.
 The following are **not** wired up in this build, and the platform does not
 pretend otherwise:
 
-- **Float and shares-outstanding data** need a fundamentals provider. The
-  `float_proxy` feature returns null until a `float` column is supplied.
-- **Premarket volume** needs an intraday provider with premarket bars.
-- **News and catalysts** need a news provider.
-- **Intraday equities** need a paid or keyed provider; `stooq` is daily only.
+- **Point-in-time float.** `yfinance` provides float, but only the *current*
+  value; the adapter warns that it is not point-in-time. The `float_proxy`
+  feature returns null unless a `float` column exists.
+- **Point-in-time news/catalysts.** `yfinance` exposes recent headlines, but
+  there is no historical, timestamped catalyst feed here.
+- **Long intraday history.** Yahoo caps 1m bars at ~7 days and 5m bars at ~60
+  days. Years of 1-minute data need a licensed provider.
 
 `MarketDataService.connection_status()` reports each source's availability and
 whether it needs credentials, and the dashboard renders that honestly. A
 missing source is shown as missing, never as zero coverage.
 
-**Egress blocker (observed 2026-11-07):** from this build environment the free
-sources are unreachable — `stooq.com` serves a JavaScript proof-of-work
-challenge instead of CSV, and Yahoo Finance returns `HTTP 429`. The adapters are
-implemented and unit-tested against their parsing logic, but genuine data could
-not be fetched here. Fetch from an allowed egress or supply a licensed CSV.
+**Egress note (observed 2026-11-07):** from the original build box, `stooq.com`
+serves a JavaScript proof-of-work challenge instead of CSV, and Yahoo's REST
+endpoint returns `HTTP 429`. The `yfinance` package nonetheless works from that
+box (it uses a different, session-based path), so genuine equities and index
+futures data was fetched and stored successfully. Stooq may work from another
+egress; it is left in place for that reason.
 
 ## Paid providers
 
@@ -79,6 +107,8 @@ survivorship-biased.
 ## Licensing
 
 - `synthetic` — no market-data license applies; it is generated.
+- `yfinance` — unofficial Yahoo data. Free, no key, no SLA. Private research
+  use only; **not** licensed for redistribution or commercial use.
 - `stooq` — free service; check its terms before any redistribution.
 - `csv` — the user is responsible for having the right to use the data.
 

@@ -33,23 +33,24 @@ and tested from what is built but not proven, and from what is blocked.
 
 ## Built but not proven on real data
 
-- **Adapters for genuine market data.** The synthetic and CSV paths are verified.
-  The Stooq path is implemented but could not be exercised from this environment
-  (see blockers). No paid provider is implemented, by design.
-- **All strategy results.** Every campaign in this environment ran on **synthetic**
-  data, so the results prove the platform works, not that any strategy has an
-  edge. No historical result is claimed as a finding.
-- **Intraday-only inputs** (float, premarket volume, news/catalysts). The CSV
-  adapter accepts them; no free source is integrated, so they are unverified
-  against a real feed.
+- **All strategy results.** Every strategy campaign in this environment has run
+  on **synthetic** data or on a small real sample, so the results prove the
+  platform works, not that any strategy has an edge. No historical result is
+  claimed as a finding.
+- **Point-in-time float and historical catalysts.** `yfinance` provides the
+  current float and recent headlines, but neither is point-in-time, so neither is
+  used as a historical signal here.
 
 ## Blockers (external, not code)
 
-1. **Free market-data egress is blocked from this environment.** Stooq returns a
-   JavaScript proof-of-work challenge (`HTTP 404` on the CSV endpoint, a
-   `__verify` challenge page on the HTML endpoint); Yahoo Finance returns
-   `HTTP 429`. So genuine equities/futures data could not be fetched here.
-   Resolution: run the fetch from an allowed egress, or supply a licensed CSV.
+1. **~~Free market-data egress blocked.~~ RESOLVED (2026-11-07).** The
+   `yfinance` package reaches Yahoo through a session-based path and **works from
+   this box**: real equity (`AAPL`, `SOFI`) and index-futures (`MNQ`, `MES`, `NQ`,
+   `ES`) data was fetched, stored and backtested successfully, including float and
+   extended-hours bars. The raw `stooq.com` CSV endpoint and Yahoo's REST endpoint
+   remain blocked, so `stooq` is left in place for other egresses.
+   Caveat: `yfinance` is unofficial — no SLA, terms ambiguous, not for
+   redistribution; intraday history is short (1m ≈ 7 days, 5m ≈ 60 days).
 2. **No point-in-time universe is loaded.** Results are survivorship-biased until
    a universe is supplied. The platform states this plainly
    (`Universe.coverage_note()`).
@@ -57,6 +58,7 @@ and tested from what is built but not proven, and from what is blocked.
    for the deflated Sharpe and p-values; they are approximations, not exact.
 4. **The exchange calendar is small and bounded** (`pal/data/calendar.py`). It is
    not a licensed trading calendar.
+5. **Float is not point-in-time.** `yfinance` returns the current float only.
 
 ## Explicitly out of scope (by directive)
 
@@ -65,8 +67,9 @@ and tested from what is built but not proven, and from what is blocked.
 
 ## Next steps
 
-1. Fetch genuine data through an allowed egress (or drop in a licensed CSV) and
-   re-run the campaigns to replace synthetic results with real ones.
+1. Fetch genuine data with the `yfinance` adapter (free, no key) and re-run the
+   campaigns to replace synthetic results with real ones:
+   `python -m pal.cli fetch --adapter yfinance --symbol MNQ --interval 5m ...`
 2. Load a point-in-time universe to remove survivorship bias.
 3. If desired, install `scipy` for exact multiple-testing statistics.
 4. Add a second GitHub collaborator so the review gate on PRs is enforceable.

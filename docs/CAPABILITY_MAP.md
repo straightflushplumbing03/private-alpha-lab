@@ -15,7 +15,7 @@ Test suite: **120 passing**. CI: green on `pal/platform`.
 | # | Requirement | Code | Evidence | Status |
 |---|---|---|---|---|
 | 1 | Research dashboard (web UI + JSON API) | `pal/web/index.html`, `pal/web/app.js`, `pal/api/app.py`, `pal/api/dashboard.py` | `tests/test_api.py`; `DashboardService.full_snapshot()` | Verified (UI renders stored data; no data is fabricated) |
-| 2 | Market data adapters + provenance | `pal/data/{service,base,synthetic,stooq,csv_adapter,quality,calendar,universe,budget}.py` | `tests/test_data.py`, `tests/test_hardening.py` | Verified for synthetic/CSV; Stooq blocked by this egress (see blockers) |
+| 2 | Market data adapters + provenance | `pal/data/{service,base,synthetic,stooq,csv_adapter,yfinance_adapter,quality,calendar,universe,budget}.py` | `tests/test_data.py`, `tests/test_hardening.py`, `tests/test_yfinance.py` | Verified; real data fetched live via `yfinance` (equities + index futures) |
 | 3 | Strategy discovery engine | `pal/discovery/engine.py`, `pal/strategies/{library,spec,registry}.py`, `pal/features/__init__.py` | `tests/test_discovery.py`, `tests/test_features.py` | Verified on synthetic data |
 | 4 | Backtesting + costs + validation | `pal/backtest/{engine,metrics,validation,costs}.py` | `tests/test_backtest.py`, `tests/test_hardening.py` | Verified on synthetic data |
 | 5 | Pattern discovery + experiment store | `pal/discovery/patterns.py`, `pal/experiments/store.py` | `tests/test_discovery.py`, `tests/test_hardening.py` | Verified on synthetic data |
@@ -35,16 +35,20 @@ Test suite: **120 passing**. CI: green on `pal/platform`.
   not as zero.
 
 ### Module 2 — Market data
-- Independent adapters: synthetic (default, offline), Stooq (free daily),
-  CSV (user-supplied intraday/float/premarket/news columns).
-- Historical OHLCV and intraday: synthetic + CSV. Float, premarket volume,
-  corporate-action flags, benchmark/sector series: CSV columns
-  (`benchmark_close`, `sector_close`, `float`, `premarket_volume`).
+- Independent adapters: synthetic (default, offline), **yfinance (free, no key;
+  US equities + index futures, daily and intraday)**, Stooq (free daily), CSV
+  (user-supplied intraday/float/premarket/news columns).
+- Historical OHLCV and intraday: synthetic + yfinance + CSV. Float, premarket
+  volume, benchmark series: yfinance flags (`--float`, `--premarket`,
+  `--benchmark`) or CSV columns (`benchmark_close`, `sector_close`, `float`,
+  `premarket_volume`).
 - Provenance records source, provider, adapter version, retrieved-at, requested
   vs actual coverage, session, exchange timezone, row count, missing bars,
   completeness, warnings, corporate-action status, raw and normalized hashes,
   and a `limitations` string. Incomplete data is labelled incomplete.
 - Paid providers are refused (see safety below).
+- Live-verified: real `AAPL`/`SOFI` equities and `MNQ`/`MES`/`NQ`/`ES` futures
+  were fetched, stored and backtested on 2026-11-07.
 
 ### Module 3 — Strategy discovery
 - Feature families in `pal/features/__init__.py`: relative volume, float, float

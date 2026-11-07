@@ -73,6 +73,8 @@ python scripts/smoke_test.py        # end-to-end sanity check
 python -m pal.cli init                      # create the database
 python -m pal.cli create-user --email E      # create an account (prompts for password)
 python -m pal.cli fetch --adapter A --symbol S --interval I --start D --end D
+#   free adapters: synthetic | csv | stooq | yfinance
+#   yfinance extras: --float --premarket --benchmark SPY
 python -m pal.cli campaign --dataset N       # run all strategies + generated combinations
 python -m pal.cli experiment --dataset N --strategy KEY
 python -m pal.cli patterns --dataset N       # single-feature vs combination search
