@@ -119,6 +119,11 @@ function renderDatasets(mo) {
     {label: 'Class', key: 'asset_class'},
     {label: 'Interval', key: 'interval'},
     {label: 'Source', key: 'source'},
+    {label: 'Provenance', render: r => {
+      const synthetic = String(r.source || '').toLowerCase().includes('synthetic');
+      return `<span class="tag-flag ${synthetic ? 'warn' : 'good'}">` +
+             `${synthetic ? 'synthetic' : 'real feed'}</span>`;
+    }},
     {label: 'Rows', key: 'row_count', num: true},
     {label: 'Completeness', num: true,
       render: r => pct(r.completeness, 1)},

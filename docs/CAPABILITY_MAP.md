@@ -8,7 +8,18 @@ market data or a live provider — so no claim is made that it works end to end 
 real data.
 
 Repository: `github.com/straightflushplumbing03/private-alpha-lab` (private).
-Test suite: **120 passing**. CI: green on `pal/platform`.
+Test suite: **212 passing**. CI: green on `pal/platform`.
+
+## Phase 3 — data integrity & robustness modules
+
+| # | Module | Code | Evidence | Status |
+|---|---|---|---|---|
+| 1 | SEC EDGAR point-in-time universe | `pal/data/edgar_universe.py` | `tests/test_edgar_universe.py`; validated against real `company.idx` (370,235 rows) | Verified |
+| 2 | Roll-aware continuous futures | `pal/data/continuous.py`, `pal/data/service.py`, `pal/cli.py continuous` | `tests/test_continuous.py` | Verified |
+| 3 | Adversarial robustness battery | `pal/backtest/robustness.py`, `pal/discovery/engine.py` | `tests/test_robustness.py` | Verified |
+| 4 | Evidence levels + robustness in ranking | `pal/ranking/__init__.py` | `tests/test_paper_ranking.py` | Verified |
+| 5 | Forward paper observation (MAE/MFE, missed fills) | `pal/paper/forward.py` | `tests/test_hardening.py` | Verified |
+| 6 | Dashboard surfacing of evidence/robustness | `pal/api/dashboard.py`, `pal/web/app.js` | `tests/test_paper_ranking.py`; live API pull on real data | Verified |
 
 ## Modules 1–8
 
@@ -133,7 +144,7 @@ Test suite: **120 passing**. CI: green on `pal/platform`.
 ## How to reproduce the evidence
 
 ```bash
-python -m pytest tests/ -q                 # 170 passing
+python -m pytest tests/ -q                 # 212 passing
 python scripts/verify_platform.py          # hard invariants; exits non-zero on breach
 python -m pal.cli verify                   # readiness report
 ```

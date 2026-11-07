@@ -94,7 +94,7 @@ rejection), purge/embargo, sensitivity, block bootstrap and asset-class
 separation. `tests/test_hardening_security.py` adds the security hardening tests.
 `tests/test_futures_regimes.py` adds futures-spec, multiplier, look-ahead and
 regime tests. `tests/test_stats.py` adds statistics-backend tests. Full suite:
-**170 passing**.
+**212 passing**.
 
 ## Second hardening pass (data realism, look-ahead, regimes)
 
