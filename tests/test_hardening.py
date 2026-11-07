@@ -173,6 +173,43 @@ def test_forward_observations_stored_separately(db, futures_frame):
     assert db.query_one("SELECT COUNT(*) AS n FROM paper_runs")["n"] == 0
 
 
+def test_forward_observation_records_excursions_and_fills(db, futures_frame):
+    dataset_id, frame = futures_frame
+    obs = ForwardObserver(db).observe(
+        spec=library()["fut_vwap_reversion"], symbol="MNQ",
+        feed=frame.to_dict("records"), cost=FUTURES_DEFAULT)
+    d = obs.to_dict()
+    # Signals are counted; fills model the next-bar-open assumption.
+    assert d["signals"] >= 1
+    entries = [o for o in d["observations"] if o["kind"] == "signal_entry"]
+    exits = [o for o in d["observations"] if o["kind"] == "signal_exit"]
+    assert entries and exits
+    for e in entries:
+        assert "signal_ts" in e and e["signal_ts"] != e["ts"]
+    for x in exits:
+        assert x["mae_pct"] >= 0 and x["mfe_pct"] >= 0
+    assert d["mean_mae_pct"] is not None
+    assert d["mean_mfe_pct"] is not None
+
+
+def test_forward_observation_counts_missed_fill_at_series_end(db):
+    import pandas as pd
+    # A signal on the final bar has no following bar to fill against.
+    frame = pd.DataFrame({
+        "ts": ["2024-01-02T13:30:00Z", "2024-01-02T13:35:00Z"],
+        "open": [1.0, 1.0], "high": [1.1, 1.1], "low": [0.9, 0.9],
+        "close": [1.0, 1.2], "volume": [1000, 1000]})
+    from pal.strategies.spec import Condition, StrategySpec
+    spec = StrategySpec(key="always", direction=1, family="t", asset_class="equity",
+                        entry=[Condition("returns_1", ">", -1.0)], exit=[])
+    obs = ForwardObserver(db).observe(spec=spec, symbol="X",
+                                      feed=frame.to_dict("records"),
+                                      cost=FUTURES_DEFAULT)
+    d = obs.to_dict()
+    assert d["missed_fills"] >= 1
+    assert any(o["kind"] == "signal_no_fill" for o in d["observations"])
+
+
 # -- session-aware quality ----------------------------------------------
 def test_quality_counts_zero_volume_separately():
     frame = pd.DataFrame({
