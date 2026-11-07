@@ -55,6 +55,27 @@ pretend otherwise:
 whether it needs credentials, and the dashboard renders that honestly. A
 missing source is shown as missing, never as zero coverage.
 
+**Egress blocker (observed 2026-11-07):** from this build environment the free
+sources are unreachable — `stooq.com` serves a JavaScript proof-of-work
+challenge instead of CSV, and Yahoo Finance returns `HTTP 429`. The adapters are
+implemented and unit-tested against their parsing logic, but genuine data could
+not be fetched here. Fetch from an allowed egress or supply a licensed CSV.
+
+## Paid providers
+
+Paid providers (`polygon`, `alpha_vantage`, `finnhub`, `alpaca`, `databento`,
+`massive`) are **not implemented** and are refused by `get_adapter`. Even if
+implemented, `pal/data/budget.py` blocks any paid call unless the operator sets
+`PAL_ALLOW_PAID_DATA=true` **and** a positive cap. Defaults: disabled, cap 0.
+Every paid call would be recorded in `provider_usage`.
+
+## Point-in-time universe
+
+`pal/data/universe.py` records membership by date so delisted or renamed symbols
+drop out of a historical universe. With no membership loaded, the platform states
+plainly that the universe is the set of symbols with data and is therefore
+survivorship-biased.
+
 ## Licensing
 
 - `synthetic` — no market-data license applies; it is generated.

@@ -110,6 +110,8 @@ test hypotheses like these honestly, not to assume they work.
 - [`docs/SECURITY.md`](docs/SECURITY.md) — security model and the no-live-trading guarantee
 - [`docs/DATA.md`](docs/DATA.md) — data sources, provenance and licensing limits
 - [`docs/HARDENING.md`](docs/HARDENING.md) — hardening pass: what changed, what is verified, what is not
+- [`docs/CAPABILITY_MAP.md`](docs/CAPABILITY_MAP.md) — every requested capability mapped to code and evidence
+- [`docs/STATUS.md`](docs/STATUS.md) — completed work and remaining blockers
 
 ## Configuration
 
