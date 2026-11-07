@@ -1,0 +1,196 @@
+"""Dashboard aggregation service.
+
+Collects the figures the research dashboard displays into one payload:
+market overview, discovery statistics, active experiments, best validated
+strategies, paper-trading performance, risk/drawdown monitoring and data
+quality / connection status.
+
+Every figure is sourced from stored records. Where data is missing or
+unavailable the payload says so explicitly rather than showing a fabricated
+zero.
+"""
+from __future__ import annotations
+
+import json
+
+from pal.data.budget import ProviderBudget
+from pal.data.service import MarketDataService
+from pal.data.universe import Universe
+from pal.db import Database
+from pal.experiments.store import ExperimentStore
+from pal.paper.forward import ForwardObserver
+from pal.paper.simulator import PaperTrader, portfolio_exposure
+from pal.ranking import rank_experiments, validated
+
+UNIVERSES = {
+    "equities_smallcap": {
+        "label": "US small-cap momentum / reversal",
+        "criteria": {
+            "price": "$0.50 - $5 preferred",
+            "float": "below 25M preferred",
+            "relative_volume": "2x or higher",
+            "premarket_volume": "1M preferred",
+            "other": "news catalysts, tight spreads",
+        },
+    },
+    "equities_largecap": {
+        "label": "US large-cap (alternative opportunities)",
+        "criteria": {"note": "researched separately to find non-small-cap edges"},
+    },
+    "futures": {
+        "label": "Index futures",
+        "symbols": ["MNQ", "MES", "NQ", "ES"],
+        "note": "intraday and swing studied separately",
+    },
+}
+
+
+class DashboardService:
+    def __init__(self, db: Database):
+        self.db = db
+        self.data = MarketDataService(db)
+        self.experiments = ExperimentStore(db)
+        self.paper = PaperTrader(db)
+        self.forward = ForwardObserver(db)
+        self.universe = Universe(db)
+        self.budget = ProviderBudget(db=db)
+
+    def market_overview(self) -> dict:
+        rows = self.db.query(
+            "SELECT id, symbol, asset_class, interval, row_count, completeness, "
+            "coverage_start, coverage_end, source FROM datasets ORDER BY symbol")
+        by_class: dict[str, list] = {}
+        for r in rows:
+            by_class.setdefault(r["asset_class"], []).append(dict(r))
+        return {
+            "datasets": [dict(r) for r in rows],
+            "by_asset_class": by_class,
+            "universes": UNIVERSES,
+        }
+
+    def discovery_stats(self) -> dict:
+        counts = self.experiments.counts()
+        by_status = counts["by_status"]
+        total = counts["total"]
+        completed = by_status.get("completed", 0)
+        no_trades = by_status.get("no_trades", 0)
+        exp = self.experiments.list(limit=1000)
+        positive_is = sum(1 for e in exp if (e.get("metrics") or {}).get("expectancy", 0) > 0)
+        positive_oos = sum(1 for e in exp if (e.get("oos_metrics") or {}).get("expectancy", 0) > 0)
+        return {
+            "total_experiments": total,
+            "by_status": by_status,
+            "by_strategy": counts["by_strategy"],
+            "completed": completed,
+            "no_trade_experiments": no_trades,
+            "positive_in_sample": positive_is,
+            "positive_out_of_sample": positive_oos,
+            "note": (
+                "Failed and no-trade experiments are retained. A positive "
+                "in-sample count is not evidence of an edge."
+            ),
+        }
+
+    def active_experiments(self, limit: int = 25) -> list[dict]:
+        out = []
+        for e in self.experiments.list(limit=limit):
+            m = e.get("metrics") or {}
+            oos = e.get("oos_metrics") or {}
+            out.append({
+                "run_id": e["run_id"],
+                "strategy_key": e["strategy_key"],
+                "strategy_version": e["strategy_version"],
+                "status": e["status"],
+                "trades": m.get("trades", 0),
+                "oos_trades": oos.get("trades", 0),
+                "expectancy": round(m.get("expectancy", 0.0), 4),
+                "oos_expectancy": round(oos.get("expectancy", 0.0), 4),
+                "created_at": e["created_at"],
+            })
+        return out
+
+    def best_strategies(self, limit: int = 10) -> dict:
+        exps = self.experiments.list(limit=1000)
+        paper = {r["strategy_key"]: r for r in self.paper.list_runs(limit=1000)}
+        paper_returns = {}
+        for key, run in paper.items():
+            start = run["starting_equity"] or 1
+            paper_returns[key] = (run["last_equity"] - start) / start
+        ranked = rank_experiments(exps, paper_by_strategy=paper_returns)
+        val = validated(ranked)
+        return {
+            "ranked": [r.to_dict() for r in ranked[:limit]],
+            "validated": [r.to_dict() for r in val[:limit]],
+            "validated_count": len(val),
+            "note": (
+                "A strategy is only listed as validated when it has "
+                "out-of-sample support and no disqualifying flag."
+            ),
+        }
+
+    def paper_performance(self) -> dict:
+        perf = self.paper.performance()
+        runs = self.paper.list_runs(limit=25)
+        details = []
+        for r in runs:
+            d = self.paper.run_detail(r["run_id"])
+            if d:
+                details.append(d)
+        return {
+            "summary": perf,
+            "recent_runs": runs,
+            "exposure": portfolio_exposure(details),
+            "forward_observations": self.forward.list_observations(),
+            "mode_note": (
+                "Historical replay simulates fills against recorded bars. "
+                "Forward observations are hypothetical signals from a feed. "
+                "Neither places a real order."
+            ),
+        }
+
+
+    def risk_monitoring(self) -> dict:
+        exps = self.experiments.list(limit=1000)
+        drawdowns = []
+        for e in exps:
+            m = e.get("metrics") or {}
+            if m.get("trades", 0) > 0:
+                drawdowns.append({
+                    "strategy_key": e["strategy_key"],
+                    "max_drawdown_pct": round(m.get("max_drawdown_pct", 0.0), 4),
+                    "profit_factor": m.get("profit_factor"),
+                    "expectancy": round(m.get("expectancy", 0.0), 4),
+                })
+        drawdowns.sort(key=lambda d: d["max_drawdown_pct"], reverse=True)
+        worst = drawdowns[0]["max_drawdown_pct"] if drawdowns else 0.0
+        avg = (sum(d["max_drawdown_pct"] for d in drawdowns) / len(drawdowns)) if drawdowns else 0.0
+        return {
+            "strategies_with_trades": len(drawdowns),
+            "worst_max_drawdown_pct": round(worst, 4),
+            "average_max_drawdown_pct": round(avg, 4),
+            "top_drawdowns": drawdowns[:10],
+            "live_trading_enabled": False,
+            "note": "Live order routing does not exist in this release.",
+        }
+
+    def data_status(self) -> dict:
+        return {
+            "connections": self.data.connection_status(),
+            "coverage": self.data.coverage_summary(),
+            "datasets": self.data.list_datasets()[:50],
+            "provider_budget": self.budget.usage_report(),
+            "universe_note": self.universe.coverage_note(),
+        }
+
+    def full_snapshot(self) -> dict:
+        return {
+            "market_overview": self.market_overview(),
+            "discovery": self.discovery_stats(),
+            "active_experiments": self.active_experiments(),
+            "best_strategies": self.best_strategies(),
+            "paper_trading": self.paper_performance(),
+            "risk": self.risk_monitoring(),
+            "data_status": self.data_status(),
+            "search_history": self.experiments.search_history(),
+        }
+

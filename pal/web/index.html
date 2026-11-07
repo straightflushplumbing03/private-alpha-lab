@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Research Dashboard — Private Alpha Lab</title>
+<link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <h1>PRIVATE ALPHA LAB</h1>
+    <span class="tag">RESEARCH ONLY</span>
+    <span class="sub">quantitative strategy research · equities &amp; futures</span>
+  </div>
+  <div class="right">
+    <span class="pill" id="status-conn">connecting…</span>
+    <span id="whoami" class="mono small"></span>
+    <button class="secondary" id="logout" style="width:auto">Sign out</button>
+  </div>
+</header>
+
+<main>
+  <div class="notice info">
+    This platform performs research and paper trading only. It has no live
+    order-routing capability. Results shown are research measurements, not
+    trading advice, and no historical performance is guaranteed.
+  </div>
+
+  <!-- KPIs -->
+  <div class="grid cols-4" style="margin-bottom:16px">
+    <div class="card"><h2>Experiments</h2><div class="kpi" id="kpi-experiments">–</div>
+      <div class="kpi-label" id="kpi-experiments-sub">total recorded</div></div>
+    <div class="card"><h2>Validated strategies</h2><div class="kpi pos" id="kpi-validated">–</div>
+      <div class="kpi-label">out-of-sample support</div></div>
+    <div class="card"><h2>Datasets</h2><div class="kpi" id="kpi-datasets">–</div>
+      <div class="kpi-label" id="kpi-datasets-sub">stored</div></div>
+    <div class="card"><h2>Paper P&amp;L</h2><div class="kpi" id="kpi-paper">–</div>
+      <div class="kpi-label" id="kpi-paper-sub">simulated</div></div>
+  </div>
+
+  <!-- Market overview + data status -->
+  <div class="grid cols-2" style="margin-bottom:16px">
+    <div class="card">
+      <h2>Market overview — research universes</h2>
+      <div id="universes"></div>
+      <h3>Stored datasets</h3>
+      <div id="datasets-table"></div>
+    </div>
+    <div class="card">
+      <h2>Data quality &amp; connection status</h2>
+      <div id="connections"></div>
+      <h3>Coverage</h3>
+      <div id="coverage"></div>
+      <div class="small muted" style="margin-top:8px">
+        Incomplete or unavailable data is reported as such. The platform does
+        not present partial coverage as complete.
+      </div>
+    </div>
+  </div>
+
+  <!-- Actions -->
+  <div class="card" style="margin-bottom:16px">
+    <h2>Research actions</h2>
+    <div class="grid cols-4">
+      <form class="stack" id="form-fetch">
+        <h3 style="margin-top:0">Fetch market data</h3>
+        <div><label>Adapter</label>
+          <select id="f-adapter">
+            <option value="synthetic">synthetic (always available)</option>
+            <option value="stooq">stooq (daily equities, network)</option>
+          </select></div>
+        <div><label>Symbol</label><input id="f-symbol" value="MNQ"></div>
+        <div><label>Interval</label>
+          <select id="f-interval">
+            <option>1m</option><option>5m</option><option>15m</option>
+            <option>1h</option><option selected>1d</option>
+          </select></div>
+        <div><label>Start</label><input id="f-start" value="2024-01-01"></div>
+        <div><label>End</label><input id="f-end" value="2024-06-01"></div>
+        <button type="submit">Fetch &amp; store</button>
+      </form>
+
+      <form class="stack" id="form-campaign">
+        <h3 style="margin-top:0">Run discovery campaign</h3>
+        <div><label>Dataset</label><select id="c-dataset"></select></div>
+        <div><label>Include generated combinations</label>
+          <select id="c-generated"><option value="true">yes</option><option value="false">no</option></select></div>
+        <div><label>Threshold quantile</label><input id="c-quantile" value="0.8"></div>
+        <button type="submit">Run campaign</button>
+      </form>
+
+      <form class="stack" id="form-patterns">
+        <h3 style="margin-top:0">Pattern discovery</h3>
+        <div><label>Dataset</label><select id="p-dataset"></select></div>
+        <div><label>Forward horizon (bars)</label><input id="p-horizon" value="5"></div>
+        <div><label>Threshold quantile</label><input id="p-quantile" value="0.8"></div>
+        <button type="submit">Discover patterns</button>
+      </form>
+
+      <form class="stack" id="form-paper">
+        <h3 style="margin-top:0">Paper trade a strategy</h3>
+        <div><label>Dataset</label><select id="pt-dataset"></select></div>
+        <div><label>Strategy</label><select id="pt-strategy"></select></div>
+        <button type="submit">Run paper simulation</button>
+      </form>
+    </div>
+    <pre class="log" id="action-log" style="margin-top:12px">Ready.</pre>
+  </div>
+
+  <!-- Discovery + experiments -->
+  <div class="grid cols-2" style="margin-bottom:16px">
+    <div class="card">
+      <h2>Strategy discovery statistics</h2>
+      <div id="discovery"></div>
+    </div>
+    <div class="card">
+      <h2>Risk &amp; drawdown monitoring</h2>
+      <div id="risk"></div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:16px">
+    <h2>Active experiments</h2>
+    <div id="experiments"></div>
+  </div>
+
+  <div class="grid cols-2" style="margin-bottom:16px">
+    <div class="card">
+      <h2>Strategy ranking (multi-measure)</h2>
+      <div id="ranking"></div>
+    </div>
+    <div class="card">
+      <h2>Best validated strategies</h2>
+      <div id="validated"></div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:16px">
+    <h2>Paper-trading performance</h2>
+    <div id="paper"></div>
+  </div>
+</main>
+
+<footer>
+  Private Alpha Lab · research build 0.1.0 · no live trading ·
+  data provenance recorded for every dataset
+</footer>
+
+<script src="/assets/app.js"></script>
+</body>
+</html>
