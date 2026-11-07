@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from pal.backtest.costs import EQUITY_DEFAULT, FUTURES_DEFAULT, CostModel
 from pal.data.budget import ProviderBudget
+from pal.data.futures import point_value
 from pal.data.service import MarketDataService
 from pal.data.universe import Universe
 from pal.db import Database
@@ -165,8 +166,9 @@ class ResearchService:
         if spec is None:
             raise ValueError(f"unknown strategy: {strategy_key}")
         cost = cost_for(ds["asset_class"])
+        mult = point_value(ds["symbol"]) if ds["asset_class"] == "futures" else 1.0
         result = self.paper.run(spec=spec, frame=frame, symbol=ds["symbol"],
-                                cost=cost, dataset_id=dataset_id)
+                                cost=cost, dataset_id=dataset_id, multiplier=mult)
         return result.to_dict()
 
     def run_forward_observation(self, *, dataset_id: int, strategy_key: str) -> dict:

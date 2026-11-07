@@ -59,7 +59,7 @@ class BacktestResult:
 
 def run_backtest(frame: pd.DataFrame, features: pd.DataFrame, spec: StrategySpec,
                  cost: CostModel, *, symbol: str = "", starting_equity: float = 100_000.0,
-                 segment: str = "full") -> BacktestResult:
+                 segment: str = "full", multiplier: float = 1.0) -> BacktestResult:
     if frame.empty:
         return BacktestResult(symbol=symbol, starting_equity=starting_equity)
 
@@ -136,7 +136,9 @@ def run_backtest(frame: pd.DataFrame, features: pd.DataFrame, spec: StrategySpec
 
         exit_fill = apply_fill(exit_price, direction, -1 if direction > 0 else +1, cost)
         qty = 1.0
-        gross = (exit_fill - entry_price) * direction * qty
+        # Futures P&L is quoted in points; the contract multiplier converts a
+        # price move into currency. It is 1.0 for equities.
+        gross = (exit_fill - entry_price) * direction * qty * multiplier
         commission = cost.commission_per_unit * qty * 2
         net = gross - commission
         ret_pct = (exit_fill / entry_price - 1.0) * direction

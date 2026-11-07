@@ -33,17 +33,21 @@ class PaperExecution:
     commission_per_unit: float = 0.005
     starting_equity: float = 100_000.0
     quantity: float = 1.0
+    # Futures P&L is quoted in points; the contract multiplier converts a price
+    # move to currency. It is 1.0 for equities.
+    multiplier: float = 1.0
 
     def to_dict(self) -> dict:
         return self.__dict__.copy()
 
     @classmethod
     def from_cost(cls, cost: CostModel, *, starting_equity: float = 100_000.0,
-                  quantity: float = 1.0) -> "PaperExecution":
+                  quantity: float = 1.0, multiplier: float = 1.0) -> "PaperExecution":
         return cls(
             spread_bps=cost.spread_bps, slippage_bps=cost.slippage_bps,
             commission_per_unit=cost.commission_per_unit,
             starting_equity=starting_equity, quantity=quantity,
+            multiplier=multiplier,
         )
 
 
@@ -82,8 +86,8 @@ class PaperTrader:
 
     def run(self, *, spec: StrategySpec, frame: pd.DataFrame, symbol: str,
             cost: CostModel, execution: PaperExecution | None = None,
-            dataset_id: int | None = None) -> PaperRunResult:
-        execution = execution or PaperExecution.from_cost(cost)
+            dataset_id: int | None = None, multiplier: float = 1.0) -> PaperRunResult:
+        execution = execution or PaperExecution.from_cost(cost, multiplier=multiplier)
         feats = compute_features(frame, spec.required_features)
         entry_sig = spec.entry_mask(feats).to_numpy(dtype=bool)
         exit_sig = spec.exit_mask(feats).to_numpy(dtype=bool)
@@ -152,7 +156,8 @@ class PaperTrader:
                 if exit_raw is not None:
                     side = -1 if pos.direction > 0 else +1
                     fill = apply_fill(exit_raw, pos.direction, side, cost)
-                    gross = (fill - pos.entry_price) * pos.direction * pos.quantity
+                    gross = ((fill - pos.entry_price) * pos.direction * pos.quantity
+                             * execution.multiplier)
                     commission = execution.commission_per_unit * pos.quantity * 2
                     net = gross - commission
                     realized += net
@@ -176,7 +181,8 @@ class PaperTrader:
         # Mark any open position to the final close (unrealised, not counted as closed).
         if pos is not None:
             mark = close[-1]
-            unreal = (mark - pos.entry_price) * pos.direction * pos.quantity
+            unreal = ((mark - pos.entry_price) * pos.direction * pos.quantity
+                      * execution.multiplier)
             orders.append({
                 "symbol": symbol, "side": "mark", "quantity": pos.quantity,
                 "signal_ts": str(ts[-1]), "fill_ts": None,

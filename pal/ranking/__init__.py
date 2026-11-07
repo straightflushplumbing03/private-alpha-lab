@@ -111,6 +111,10 @@ def score_experiment(exp: dict, *, weights: dict | None = None,
         flags.append("high_drawdown")
     if pf < 1.0 and trades > 0:
         flags.append("unprofitable_after_costs")
+    regime = (exp.get("validation") or {}).get("regime") or {}
+    share = regime.get("max_regime_share")
+    if share is not None and regime.get("labelled_trades", 0) >= 20 and share > 0.8:
+        flags.append("regime_concentrated")
     if not flags:
         flags.append("no_major_flags")
 

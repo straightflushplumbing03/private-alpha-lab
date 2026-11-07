@@ -14,12 +14,14 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass, field
+from datetime import date
 
 import numpy as np
 import pandas as pd
 
 from pal.data.base import MarketData, Provenance
 from pal.data.calendar import sessions_for
+from pal.data.futures import contract_for, roll_schedule
 from pal.data.quality import completeness, validate
 
 # Yahoo futures roots are addressed with a "=F" suffix.
@@ -140,6 +142,27 @@ class YfinanceAdapter:
                     f"benchmark_close is {self.benchmark} aligned by timestamp; "
                     "it is a proxy, not a sector-matched index.")
 
+        # Futures contract metadata: the tick size and multiplier that turn a
+        # price move into currency, plus the approximate roll schedule. Yahoo
+        # serves a continuous front-month series, so rolls are recorded here
+        # rather than applied (the adapter never claims to have stitched them).
+        contract_info = None
+        if asset_class == "futures":
+            c = contract_for(symbol)
+            if c is not None:
+                contract_info = c.to_dict()
+                contract_info["roll_schedule"] = roll_schedule(
+                    c.root, date.fromisoformat(start), date.fromisoformat(end))
+                limitations.append(
+                    "Prices are Yahoo's continuous front-month series; contract "
+                    "rolls are NOT stitched or adjusted, so small discontinuities "
+                    "appear at each roll. Contract specs are the standard CME "
+                    "values recorded in pal/data/futures.py, not a live rulebook.")
+            else:
+                limitations.append(
+                    f"No contract specification is recorded for futures root "
+                    f"{symbol}; P&L is treated as 1 unit per point until one is added.")
+
         # Session-aware completeness only where the grid is well defined. Daily
         # and weekly bars are validated against a business-day calendar instead;
         # an intraday session window would wrongly flag each daily bar as a gap.
@@ -179,7 +202,8 @@ class YfinanceAdapter:
             version="yfinance-1",
         )
         return MarketData(frame=frame, provenance=prov,
-                          extras={"quality": rep.to_dict()})
+                          extras={"quality": rep.to_dict(),
+                                  "contract": contract_info})
 
     # -- internals -------------------------------------------------------
     def _download(self, yf, ticker: str, interval: str, start: str, end: str):

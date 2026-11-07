@@ -211,6 +211,39 @@ def cmd_backup(args) -> int:
     return 0 if check["ok"] else 1
 
 
+def cmd_futures(args) -> int:
+    """Show contract specifications and the roll schedule for a root."""
+    from datetime import date
+    from pal.data.futures import CONTRACTS, contract_for, roll_schedule
+
+    if args.root:
+        c = contract_for(args.root)
+        if c is None:
+            print(f"no contract spec recorded for {args.root}", file=sys.stderr)
+            return 1
+        out = {"contract": c.to_dict()}
+        if args.start and args.end:
+            out["roll_schedule"] = roll_schedule(
+                c.root, date.fromisoformat(args.start), date.fromisoformat(args.end))
+        print(json.dumps(out, indent=2))
+        return 0
+    print(json.dumps({k: v.to_dict() for k, v in CONTRACTS.items()}, indent=2))
+    return 0
+
+
+def cmd_lookahead(args) -> int:
+    """Audit the feature library for look-ahead leakage on a real dataset."""
+    from pal.backtest.lookahead import audit_features
+
+    svc = ResearchService(_db())
+    frame = svc.data.load_frame(args.dataset)
+    report = audit_features(frame)
+    print(json.dumps({k: report[k] for k in
+                      ("features_checked", "clean", "features_skipped", "leaks")},
+                     indent=2))
+    return 0 if report["clean"] else 1
+
+
 def cmd_verify(args) -> int:
     """Report platform readiness without claiming anything untested."""
     db = _db()
@@ -339,6 +372,16 @@ def build_parser() -> argparse.ArgumentParser:
     b.set_defaults(func=cmd_backup)
 
     sub.add_parser("verify", help="report platform readiness").set_defaults(func=cmd_verify)
+
+    fu = sub.add_parser("futures", help="show futures contract specs / roll schedule")
+    fu.add_argument("--root", help="contract root, e.g. MNQ (omit to list all)")
+    fu.add_argument("--start", help="roll-schedule start date (YYYY-MM-DD)")
+    fu.add_argument("--end", help="roll-schedule end date (YYYY-MM-DD)")
+    fu.set_defaults(func=cmd_futures)
+
+    la = sub.add_parser("lookahead", help="audit features for look-ahead leakage")
+    la.add_argument("--dataset", type=int, required=True, help="dataset id")
+    la.set_defaults(func=cmd_lookahead)
 
     sub.add_parser("seed", help="load demo datasets").set_defaults(func=cmd_seed)
     sub.add_parser("serve", help="run the dashboard server").set_defaults(func=cmd_serve)

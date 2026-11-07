@@ -362,6 +362,16 @@ def create_app(db: Database, settings: Settings) -> Flask:
     def ranking():
         return jsonify(research.ranking())
 
+    # -- futures contract specs ------------------------------------------
+    @app.get("/api/futures")
+    @require_auth
+    def futures():
+        from pal.data.futures import CONTRACTS
+        return jsonify({"contracts": {k: v.to_dict() for k, v in CONTRACTS.items()},
+                        "note": ("Standard CME contract specs recorded for "
+                                 "reproducible futures P&L. Verify against the "
+                                 "exchange rulebook before relying on them.")})
+
     # -- UI --------------------------------------------------------------
     @app.get("/")
     def index():

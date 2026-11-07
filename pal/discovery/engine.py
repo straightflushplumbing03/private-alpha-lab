@@ -23,6 +23,7 @@ import pandas as pd
 
 from pal.backtest.costs import CostModel
 from pal.backtest.engine import run_backtest
+from pal.backtest.regimes import regime_breakdown
 from pal.backtest.validation import (
     chronological_split,
     deflated_sharpe_ratio,
@@ -30,6 +31,7 @@ from pal.backtest.validation import (
     slice_frame,
     walk_forward_folds,
 )
+from pal.data.futures import contract_for, point_value
 from pal.experiments.store import ExperimentStore
 from pal.features import compute as compute_features
 from pal.features import registry as feature_registry
@@ -179,6 +181,14 @@ class DiscoveryEngine:
                        dataset_hash: str | None = None) -> dict:
         sv_id, sv_version = self.registry.register(spec)
         feats = compute_features(frame, spec.required_features)
+        # Futures P&L is in points; the contract multiplier converts it to
+        # currency. Equities use 1.0.
+        mult = point_value(symbol) if asset_class == "futures" else 1.0
+
+        def bt(df, f, sp, segment):
+            return run_backtest(df, f, sp, cost, symbol=symbol,
+                                starting_equity=starting_equity, segment=segment,
+                                multiplier=mult)
 
         def seg(rng):
             df = slice_frame(frame, rng)
@@ -189,12 +199,9 @@ class DiscoveryEngine:
         val_df, val_f = seg(split.validation)
         test_df, test_f = seg(split.test)
 
-        in_sample = run_backtest(train_df, train_f, spec, cost, symbol=symbol,
-                                 starting_equity=starting_equity, segment="train")
-        validation_res = run_backtest(val_df, val_f, spec, cost, symbol=symbol,
-                                      starting_equity=starting_equity, segment="validation")
-        oos = run_backtest(test_df, test_f, spec, cost, symbol=symbol,
-                           starting_equity=starting_equity, segment="test")
+        in_sample = bt(train_df, train_f, spec, "train")
+        validation_res = bt(val_df, val_f, spec, "validation")
+        oos = bt(test_df, test_f, spec, "test")
 
         folds = []
         if walk_forward:
@@ -206,10 +213,8 @@ class DiscoveryEngine:
                 tr_f = feats.iloc[tr[0]:tr[1]].reset_index(drop=True)
                 te_df = slice_frame(frame, te)
                 te_f = feats.iloc[te[0]:te[1]].reset_index(drop=True)
-                r_tr = run_backtest(tr_df, tr_f, spec, cost, symbol=symbol,
-                                    starting_equity=starting_equity, segment="wf_train")
-                r_te = run_backtest(te_df, te_f, spec, cost, symbol=symbol,
-                                    starting_equity=starting_equity, segment="wf_test")
+                r_tr = bt(tr_df, tr_f, spec, "wf_train")
+                r_te = bt(te_df, te_f, spec, "wf_test")
                 folds.append({
                     "fold": k,
                     "train_range": list(tr), "test_range": list(te),
@@ -235,9 +240,14 @@ class DiscoveryEngine:
         holdout_metrics = {}
         if split.holdout:
             ho_df, ho_f = seg(split.holdout)
-            ho = run_backtest(ho_df, ho_f, spec, cost, symbol=symbol,
-                              starting_equity=starting_equity, segment="holdout")
+            ho = bt(ho_df, ho_f, spec, "holdout")
             holdout_metrics = ho.metrics.to_dict()
+
+        # Regime attribution: which market regimes the edge depends on. Regime
+        # labels are causal (trailing only); we attribute train+validation
+        # trades, never the test/holdout trades.
+        regime = regime_breakdown(
+            in_sample.trade_dicts() + validation_res.trade_dicts(), frame)
 
         # Parameter sensitivity: perturb entry thresholds and re-run on the
         # training segment only (the holdout is never touched by robustness).
@@ -253,9 +263,7 @@ class DiscoveryEngine:
                         spec, entry=[new_cond if c is cond else c for c in spec.entry])
                     try:
                         vf = compute_features(train_df, variant.required_features)
-                        vr = run_backtest(train_df, vf, variant, cost, symbol=symbol,
-                                          starting_equity=starting_equity,
-                                          segment="sensitivity")
+                        vr = bt(train_df, vf, variant, "sensitivity")
                         variants.append(vr.metrics.to_dict())
                     except Exception:
                         continue
@@ -267,11 +275,16 @@ class DiscoveryEngine:
         elif oos_m.trades == 0:
             status = "no_oos_trades"
 
-        execution = {"fill_model": "next_bar_open", "cost": cost.to_dict()}
+        execution = {"fill_model": "next_bar_open", "cost": cost.to_dict(),
+                     "multiplier": mult}
+        if asset_class == "futures":
+            c = contract_for(symbol)
+            execution["contract"] = c.to_dict() if c else {"root": symbol,
+                                                           "note": "unknown contract spec"}
         validation_cfg = {
             "split": split.to_dict(), "purge": split.purge if hasattr(split, "purge") else None,
             "walk_forward": walk_forward, "sensitivity": sens,
-            "holdout": holdout_metrics,
+            "holdout": holdout_metrics, "regime": regime,
         }
         run_id = self.store.create(
             strategy_key=spec.key, strategy_version=sv_version, dataset_id=dataset_id,
