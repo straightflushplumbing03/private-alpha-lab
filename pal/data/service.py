@@ -169,6 +169,73 @@ class MarketDataService:
             )
         return dataset_id
 
+    def build_continuous_dataset(self, *, name: str, symbol: str,
+                                 contracts: list[tuple[str, str]],
+                                 method: str = "back_ratio",
+                                 interval: str = "1d",
+                                 source: str = "csv") -> dict:
+        """Splice stored per-contract datasets into one continuous dataset.
+
+        ``contracts`` is a list of ``(dataset_name, contract_label)`` in
+        chronological order, where each dataset holds one individual contract's
+        bars (e.g. from CSV files you supply). The result is stored under
+        ``name`` with provenance that records the method, the source contracts
+        and the measured roll artifact, so the construction is auditable and the
+        originals are left untouched in their own datasets.
+
+        This exists because the free price source returns only a pre-spliced
+        continuous series. Building an honest continuous series requires the
+        individual contracts, which must be supplied.
+        """
+        from pal.data.base import Provenance
+        from pal.data.continuous import build_continuous
+
+        frames, labels, ids = [], [], []
+        for ds_name, label in contracts:
+            row = self.db.query_one("SELECT id FROM datasets WHERE name=?", (ds_name,))
+            if row is None:
+                raise ValueError(f"contract dataset not found: {ds_name!r}")
+            frame = self.load_frame(int(row["id"]))
+            if frame.empty:
+                raise ValueError(f"contract dataset {ds_name!r} has no bars")
+            frames.append(frame)
+            labels.append(label)
+            ids.append(int(row["id"]))
+
+        series = build_continuous(frames, contract_labels=labels, method=method)
+        artifact = series.artifact_summary()
+
+        first = self.get_dataset(ids[0]) or {}
+        prov = Provenance(
+            source="continuous_splice",
+            symbol=symbol.upper(),
+            asset_class="futures",
+            interval=interval,
+            provider=", ".join(f"dataset:{i}" for i in ids),
+            adapter_version="continuous-1",
+            coverage_start=str(series.frame["ts"].iloc[0]),
+            coverage_end=str(series.frame["ts"].iloc[-1]),
+            row_count=len(series.frame),
+            completeness=1.0,
+            license="Derived from the source contract datasets; see each one.",
+            limitations=(
+                f"Continuous series built by '{method}' from {len(labels)} "
+                f"contracts ({', '.join(labels)}). Levels are synthetic for "
+                "back-adjusted methods; only the within-contract price action is "
+                "real. Roll artifact is recorded in extras. Verify roll dates "
+                "against the exchange before execution."),
+            corporate_action=f"roll_adjusted:{method}",
+            version="continuous-1",
+        )
+        extras = {"quality": {}, "continuous": artifact,
+                  "source_datasets": ids, "contracts": labels,
+                  "session": first.get("session")}
+        md = MarketData(frame=series.frame, provenance=prov, extras=extras)
+        dataset_id = self.store(name, md)
+        return {"dataset_id": dataset_id, "name": name, "method": method,
+                "contracts": labels, "rolls": artifact["rolls"],
+                "rows": len(series.frame)}
+
 
     def load_frame(self, dataset_id: int):
         import pandas as pd

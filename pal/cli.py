@@ -315,6 +315,29 @@ def cmd_universe(args) -> int:
     return 0
 
 
+def cmd_continuous(args) -> int:
+    """Splice stored per-contract datasets into a continuous futures series."""
+    svc = ResearchService(_db())
+    contracts = []
+    for spec in args.contract:
+        if ":" not in spec:
+            print(f"contract spec must be DATASET:LABEL, got {spec!r}", file=sys.stderr)
+            return 2
+        ds_name, label = spec.split(":", 1)
+        contracts.append((ds_name.strip(), label.strip()))
+    try:
+        out = svc.data.build_continuous_dataset(
+            name=args.name, symbol=args.symbol, contracts=contracts,
+            method=args.method, interval=args.interval)
+    except ValueError as exc:
+        print(f"continuous build failed: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(out, indent=2))
+    print("note: back-adjusted levels are synthetic; originals are preserved in "
+          "their own datasets and the roll artifact is recorded in provenance.")
+    return 0
+
+
 def cmd_verify(args) -> int:
     """Report platform readiness without claiming anything untested."""
     db = _db()
@@ -471,6 +494,19 @@ def build_parser() -> argparse.ArgumentParser:
     un.add_argument("--export-csv", dest="export_csv",
                     help="export stored membership to a CSV")
     un.set_defaults(func=cmd_universe)
+
+    co = sub.add_parser("continuous",
+                        help="splice per-contract datasets into a continuous futures series")
+    co.add_argument("--name", required=True, help="name for the stored continuous dataset")
+    co.add_argument("--symbol", required=True, help="futures root, e.g. MNQ")
+    co.add_argument("--contract", action="append", required=True,
+                    metavar="DATASET:LABEL",
+                    help="a stored contract dataset and its label, in chronological "
+                         "order (repeatable), e.g. --contract mnq_z24:MNQZ24")
+    co.add_argument("--method", default="back_ratio",
+                    choices=["unadjusted", "back_ratio", "back_difference"])
+    co.add_argument("--interval", default="1d")
+    co.set_defaults(func=cmd_continuous)
 
     sub.add_parser("seed", help="load demo datasets").set_defaults(func=cmd_seed)
     sub.add_parser("serve", help="run the dashboard server").set_defaults(func=cmd_serve)
