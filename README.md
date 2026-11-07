@@ -86,6 +86,8 @@ python -m pal.cli budget                     # provider spend and caps
 python -m pal.cli rank                       # rank all stored experiments
 python -m pal.cli futures --root MNQ --start 2024-01-01 --end 2024-12-31  # contract specs + rolls
 python -m pal.cli lookahead --dataset N      # audit features for look-ahead leakage
+python -m pal.cli universe --csv file.csv    # load point-in-time universe membership
+python -m pal.cli universe --as-of 2024-06-01  # who is a member on a date
 python -m pal.cli backup --keep 10           # snapshot + integrity verification
 python -m pal.cli verify                     # platform readiness report
 python -m pal.cli seed                       # load demo datasets
@@ -103,6 +105,12 @@ separately.
 
 These are **screening criteria**, not proven edges. The platform is built to
 test hypotheses like these honestly, not to assume they work.
+
+Backtests are survivorship-biased unless a point-in-time universe is loaded.
+Load a membership CSV (columns `symbol,effective_from[,effective_to,reason]`)
+with `python -m pal.cli universe --csv file.csv`; the platform then restricts
+universes to the members as of each date and drops delisted or renamed symbols at
+the right time.
 
 ---
 

@@ -126,11 +126,14 @@ Test suite: **120 passing**. CI: green on `pal/platform`.
   swing studied separately via distinct strategies and intervals.
 - `ResearchService.run_campaign` selects hypotheses **by asset class**, so
   equities and futures are researched independently.
+- Point-in-time membership can be loaded (`pal.cli universe --csv`), so a
+  backtest can be restricted to the members as of each date instead of the
+  survivorship-biased set of symbols that still exist today.
 
 ## How to reproduce the evidence
 
 ```bash
-python -m pytest tests/ -q                 # 120 passing
+python -m pytest tests/ -q                 # 170 passing
 python scripts/verify_platform.py          # hard invariants; exits non-zero on breach
 python -m pal.cli verify                   # readiness report
 ```

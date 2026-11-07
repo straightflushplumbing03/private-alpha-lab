@@ -240,6 +240,55 @@ def test_universe_reports_missing_calendar(db):
     assert "survivorship" in u.coverage_note().lower()
 
 
+def test_universe_load_csv_imports_membership(db, tmp_path):
+    csv = tmp_path / "uni.csv"
+    csv.write_text(
+        "symbol,effective_from,effective_to,reason\n"
+        "abcd,2020-01-01,2023-06-30,delisted\n"
+        "EFGH,2021-03-01,,listed\n"
+    )
+    u = Universe(db)
+    out = u.load_csv(str(csv))
+    assert out["inserted"] == 2
+    # Symbols are upper-cased and the delisted one drops out after its end date.
+    assert "ABCD" in u.as_of("2021-01-01")
+    assert "ABCD" not in u.as_of("2024-01-01")
+    assert "EFGH" in u.as_of("2024-01-01")
+    assert u.has_membership()
+
+
+def test_universe_load_csv_rejects_missing_columns(db, tmp_path):
+    csv = tmp_path / "bad.csv"
+    csv.write_text("ticker,start\nAAA,2020-01-01\n")
+    with pytest.raises(ValueError, match="missing required column"):
+        Universe(db).load_csv(str(csv))
+
+
+def test_universe_load_csv_rejects_blank_required_field(db, tmp_path):
+    csv = tmp_path / "blank.csv"
+    csv.write_text("symbol,effective_from\n,2020-01-01\n")
+    with pytest.raises(ValueError, match="required"):
+        Universe(db).load_csv(str(csv))
+
+
+def test_universe_current_symbols_is_labelled_not_point_in_time(db):
+    u = Universe(db)
+    out = u.load_current_symbols(["AAPL", "MSFT"], as_of="2024-01-01")
+    assert out["point_in_time"] is False
+    assert "survivorship" in out["note"].lower()
+    # It still populates membership, but only from as_of onward.
+    assert "AAPL" in u.as_of("2024-06-01")
+    assert "AAPL" not in u.as_of("2023-01-01")
+
+
+def test_universe_add_many_is_idempotent_per_call(db):
+    u = Universe(db)
+    rows = [{"symbol": "AAA", "effective_from": "2020-01-01"},
+            {"symbol": "BBB", "effective_from": "2020-01-01"}]
+    assert u.add_many(rows) == 2
+    assert u.add_many([]) == 0
+
+
 # -- validation robustness ----------------------------------------------
 def test_block_bootstrap_widens_ci_for_autocorrelated_data():
     rng = np.random.default_rng(0)

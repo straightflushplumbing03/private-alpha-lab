@@ -52,6 +52,79 @@ class Universe:
             (symbol.upper(), effective_from, effective_to, reason),
         )
 
+    def add_many(self, rows: list[dict]) -> int:
+        """Bulk-insert membership rows. Each row needs ``symbol`` and
+        ``effective_from``; ``effective_to`` and ``reason`` are optional."""
+        payload = [
+            (str(r["symbol"]).upper(), str(r["effective_from"]),
+             r.get("effective_to"), r.get("reason") or "listed")
+            for r in rows
+        ]
+        if not payload:
+            return 0
+        self.db.executemany(
+            "INSERT INTO universe_membership (symbol, effective_from, effective_to, reason) "
+            "VALUES (?,?,?,?)",
+            payload,
+        )
+        return len(payload)
+
+    def load_csv(self, path: str) -> dict:
+        """Import point-in-time membership from a CSV file.
+
+        Required columns: ``symbol``, ``effective_from``. Optional:
+        ``effective_to`` (blank = still a member), ``reason``. This is the
+        honest path: you supply a genuine point-in-time membership list (e.g.
+        from a licensed vendor, an exchange directory with dates, or your own
+        research file) and the platform records it as such.
+
+        Returns a summary dict; raises ValueError on a malformed file rather
+        than importing partial or silent garbage.
+        """
+        import csv
+
+        with open(path, newline="", encoding="utf-8-sig") as fh:
+            reader = csv.DictReader(fh)
+            if reader.fieldnames is None:
+                raise ValueError("universe CSV is empty")
+            cols = {c.strip().lower() for c in reader.fieldnames if c}
+            missing = {"symbol", "effective_from"} - cols
+            if missing:
+                raise ValueError(
+                    f"universe CSV missing required column(s): {sorted(missing)}; "
+                    f"found {sorted(cols)}")
+            rows = []
+            for i, raw in enumerate(reader, start=2):
+                row = {(k or "").strip().lower(): v for k, v in raw.items()}
+                symbol = (row.get("symbol") or "").strip()
+                start = (row.get("effective_from") or "").strip()
+                if not symbol or not start:
+                    raise ValueError(
+                        f"universe CSV row {i}: symbol and effective_from are required")
+                rows.append({
+                    "symbol": symbol,
+                    "effective_from": start,
+                    "effective_to": (row.get("effective_to") or "").strip() or None,
+                    "reason": (row.get("reason") or "").strip() or "listed",
+                })
+        inserted = self.add_many(rows)
+        return {"inserted": inserted, "path": path}
+
+    def load_current_symbols(self, symbols: list[str], *, as_of: str,
+                             reason: str = "current_listing") -> dict:
+        """Record a *current* symbol list as membership from ``as_of`` onward.
+
+        Warning: a current listing list is **not** point-in-time. It contains
+        only symbols listed today, so it is survivorship-biased for any period
+        before ``as_of``. It is recorded with that reason so the limitation is
+        visible, and ``coverage_note()`` will still report the bias.
+        """
+        rows = [{"symbol": s, "effective_from": as_of, "effective_to": None,
+                 "reason": reason} for s in symbols if s and s.strip()]
+        inserted = self.add_many(rows)
+        return {"inserted": inserted, "as_of": as_of, "point_in_time": False,
+                "note": "current listing only; survivorship-biased before " + as_of}
+
     def as_of(self, as_of_date: str) -> list[str]:
         rows = self.db.query(
             "SELECT DISTINCT symbol FROM universe_membership "
