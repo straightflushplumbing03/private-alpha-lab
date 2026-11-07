@@ -16,7 +16,7 @@ honest result could be lost or misrepresented. The pass fixed those.
 
 | Was | Problem | Now |
 |---|---|---|
-| `PAL_ALLOW_LIVE_TRADING` flag + `guard_live_trading()` | A switch implied live trading could be turned on. | Flag and switch removed. `assert_research_only()` only ever aborts; it cannot grant permission. Live routing is impossible by construction. |
+| A configuration switch + `guard_live_trading()` | A switch implied live trading could be turned on. | Switch removed. `assert_research_only()` only ever aborts; it cannot grant permission. Live routing is impossible by construction. |
 | Docs described the old guard | Documentation contradicted the code. | `SECURITY.md`, `ARCHITECTURE.md`, `DEPLOYMENT.md`, `.env.example` updated. |
 | A failed candidate could abort a campaign | A failed experiment could be lost instead of recorded. | Failures are caught and stored with `status='failed'` and the error text. |
 | `status='no_oos_trades'` rejected by the store | A real outcome was rejected by a validator. | The status set now includes `no_oos_trades`. |
