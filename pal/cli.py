@@ -245,9 +245,55 @@ def cmd_lookahead(args) -> int:
 
 
 def cmd_universe(args) -> int:
-    """Load or inspect point-in-time universe membership."""
+    """Load, inspect or validate point-in-time universe membership."""
     svc = ResearchService(_db())
     universe = svc.universe
+
+    if args.edgar:
+        from pal.data.edgar_universe import EdgarError, EdgarUniverseSource
+        ciks = [int(c) for c in args.edgar.split(",") if c.strip()]
+        src = EdgarUniverseSource(cache_dir=args.cache_dir)
+        try:
+            out = src.load_into(universe, ciks, progress=True)
+        except EdgarError as exc:
+            print(f"edgar import failed: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps(out, indent=2))
+        print(f"note: {universe.coverage_note()}")
+        return 0
+
+    if args.edgar_index:
+        year, quarter = (int(x) for x in args.edgar_index.split(":"))
+        from pal.data.edgar_universe import EdgarError, EdgarUniverseSource
+        src = EdgarUniverseSource(cache_dir=args.cache_dir)
+        try:
+            filers = src.quarter_index(year, quarter)
+        except EdgarError as exc:
+            print(f"edgar index failed: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps({"quarter": f"{year}Q{quarter}",
+                          "filers": len(filers),
+                          "distinct_ciks": len({f['cik'] for f in filers}),
+                          "note": "Filer activity for the quarter, including "
+                                  "companies that no longer exist. Fetch each "
+                                  "CIK with --edgar to record point-in-time rows."},
+                         indent=2))
+        return 0
+
+    if args.validate:
+        report = universe.validate()
+        print(json.dumps(report, indent=2))
+        return 0 if report["clean"] else 1
+
+    if args.coverage:
+        print(json.dumps(universe.coverage_stats(), indent=2))
+        return 0
+
+    if args.export_csv:
+        n = universe.export_csv(args.export_csv)
+        print(json.dumps({"exported": n, "path": args.export_csv}, indent=2))
+        return 0
+
     if args.csv:
         try:
             out = universe.load_csv(args.csv)
@@ -257,11 +303,13 @@ def cmd_universe(args) -> int:
         print(json.dumps(out, indent=2))
         print(f"note: {universe.coverage_note()}")
         return 0
+
     if args.as_of:
         members = universe.as_of(args.as_of)
         print(json.dumps({"as_of": args.as_of, "count": len(members),
                           "symbols": members}, indent=2))
         return 0
+
     print(universe.export())
     print(f"note: {universe.coverage_note()}")
     return 0
@@ -406,10 +454,22 @@ def build_parser() -> argparse.ArgumentParser:
     la.add_argument("--dataset", type=int, required=True, help="dataset id")
     la.set_defaults(func=cmd_lookahead)
 
-    un = sub.add_parser("universe", help="load or inspect point-in-time universe membership")
+    un = sub.add_parser("universe", help="load, validate or inspect point-in-time universe membership")
     un.add_argument("--csv", help="import membership from a CSV "
-                                  "(columns: symbol,effective_from[,effective_to,reason])")
-    un.add_argument("--as-of", help="date to inspect membership for (YYYY-MM-DD)")
+                                  "(columns: symbol,effective_from[,effective_to,reason,"
+                                  "source,cik,exchange,entity_name,security_type])")
+    un.add_argument("--as-of", dest="as_of", help="date to inspect membership for (YYYY-MM-DD)")
+    un.add_argument("--edgar", help="comma-separated SEC CIKs to import from EDGAR "
+                                    "(free; includes delisted/bankrupt/acquired)")
+    un.add_argument("--edgar-index", dest="edgar_index",
+                    help="list a quarter's EDGAR filers, e.g. 2023:1")
+    un.add_argument("--cache-dir", dest="cache_dir",
+                    help="disk cache directory for EDGAR responses")
+    un.add_argument("--validate", action="store_true", help="validate stored membership rows")
+    un.add_argument("--coverage", action="store_true",
+                    help="report delisted/inactive coverage stats")
+    un.add_argument("--export-csv", dest="export_csv",
+                    help="export stored membership to a CSV")
     un.set_defaults(func=cmd_universe)
 
     sub.add_parser("seed", help="load demo datasets").set_defaults(func=cmd_seed)

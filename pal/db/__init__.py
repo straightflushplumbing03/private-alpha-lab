@@ -249,7 +249,12 @@ CREATE TABLE IF NOT EXISTS universe_membership (
     symbol TEXT NOT NULL,
     effective_from TEXT NOT NULL,
     effective_to TEXT,
-    reason TEXT NOT NULL DEFAULT 'listed'
+    reason TEXT NOT NULL DEFAULT 'listed',
+    source TEXT,
+    cik INTEGER,
+    exchange TEXT,
+    entity_name TEXT,
+    security_type TEXT
 );
 """
 
@@ -386,6 +391,17 @@ _COLUMN_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("corporate_action", "TEXT"),
         ("warnings", "TEXT"),
         ("provenance_json", "TEXT"),
+    ],
+    # Point-in-time identity columns. ``reason`` already existed; these record
+    # the security identifier (CIK), the exchange, the legal entity name and the
+    # data source, so a membership row can be audited back to EDGAR or a vendor
+    # file without a separate join.
+    "universe_membership": [
+        ("source", "TEXT"),
+        ("cik", "INTEGER"),
+        ("exchange", "TEXT"),
+        ("entity_name", "TEXT"),
+        ("security_type", "TEXT"),
     ],
 }
 
