@@ -24,6 +24,7 @@ import pandas as pd
 from pal.backtest.costs import CostModel
 from pal.backtest.engine import run_backtest
 from pal.backtest.regimes import regime_breakdown
+from pal.backtest.robustness import classify_robustness, run_perturbations
 from pal.backtest.validation import (
     chronological_split,
     deflated_sharpe_ratio,
@@ -125,7 +126,8 @@ class DiscoveryEngine:
                      starting_equity: float = 100_000.0,
                      sensitivity: bool = True, notes: str = "",
                      data_provider: str | None = None,
-                     dataset_hash: str | None = None) -> dict:
+                     dataset_hash: str | None = None,
+                     robustness: bool = True) -> dict:
         candidates = candidates or list(strategy_library().values())
         n_trials = len(candidates)
         split = chronological_split(len(frame), train=train, validation=validation,
@@ -140,7 +142,7 @@ class DiscoveryEngine:
                     walk_forward=walk_forward, n_trials=n_trials,
                     starting_equity=starting_equity, notes=notes,
                     sensitivity=sensitivity, data_provider=data_provider,
-                    dataset_hash=dataset_hash,
+                    dataset_hash=dataset_hash, robustness=robustness,
                 )
             except Exception as exc:  # a failing candidate is recorded, not lost
                 res = self._record_failure(
@@ -178,7 +180,8 @@ class DiscoveryEngine:
                        n_trials: int, starting_equity: float,
                        notes: str = "", sensitivity: bool = True,
                        data_provider: str | None = None,
-                       dataset_hash: str | None = None) -> dict:
+                       dataset_hash: str | None = None,
+                       robustness: bool = True) -> dict:
         sv_id, sv_version = self.registry.register(spec)
         feats = compute_features(frame, spec.required_features)
         # Futures P&L is in points; the contract multiplier converts it to
@@ -269,6 +272,20 @@ class DiscoveryEngine:
                         continue
             sens = sensitivity_report(m.to_dict(), variants)
 
+        # Adversarial robustness: re-run the whole strategy under pessimistic
+        # execution and data assumptions (worse costs, latency, missing bars,
+        # outlier removal). Never touches the locked holdout.
+        robust = {}
+        if robustness:
+            try:
+                probe = run_perturbations(frame, spec, cost, symbol=symbol,
+                                          starting_equity=starting_equity,
+                                          multiplier=mult)
+                robust = classify_robustness(probe)
+            except Exception as exc:  # never let a probe break the experiment
+                robust = {"verdict": "unavailable", "error": str(exc)[:200],
+                          "flags": ["robustness_error"]}
+
         status = "completed"
         if m.trades == 0:
             status = "no_trades"
@@ -285,6 +302,7 @@ class DiscoveryEngine:
             "split": split.to_dict(), "purge": split.purge if hasattr(split, "purge") else None,
             "walk_forward": walk_forward, "sensitivity": sens,
             "holdout": holdout_metrics, "regime": regime,
+            "robustness": robust,
         }
         run_id = self.store.create(
             strategy_key=spec.key, strategy_version=sv_version, dataset_id=dataset_id,
@@ -316,6 +334,7 @@ class DiscoveryEngine:
             "folds": folds,
             "deflated": deflated,
             "sensitivity": sens,
+            "robustness": robust,
             "config": spec.config(),
             "hypothesis": spec.hypothesis,
         }

@@ -59,7 +59,11 @@ class BacktestResult:
 
 def run_backtest(frame: pd.DataFrame, features: pd.DataFrame, spec: StrategySpec,
                  cost: CostModel, *, symbol: str = "", starting_equity: float = 100_000.0,
-                 segment: str = "full", multiplier: float = 1.0) -> BacktestResult:
+                 segment: str = "full", multiplier: float = 1.0,
+                 entry_delay: int = 0) -> BacktestResult:
+    """Run a backtest. ``entry_delay`` postpones the entry fill by that many
+    extra bars beyond the default next-bar open, to model execution latency.
+    """
     if frame.empty:
         return BacktestResult(symbol=symbol, starting_equity=starting_equity)
 
@@ -83,7 +87,9 @@ def run_backtest(frame: pd.DataFrame, features: pd.DataFrame, spec: StrategySpec
             i += 1
             continue
 
-        entry_idx = i + 1
+        entry_idx = i + 1 + entry_delay
+        if entry_idx >= n:
+            break
         entry_raw = open_[entry_idx]
         if not np.isfinite(entry_raw) or entry_raw <= 0:
             i += 1
