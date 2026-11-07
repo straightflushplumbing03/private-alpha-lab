@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from pal import stats as _stats
+
 
 @dataclass
 class Metrics:
@@ -137,8 +139,11 @@ def compute(trade_pnls: list[float], *, trade_returns_pct: list[float] | None = 
     if rets.size > 1 and m.return_std_pct > 0:
         m.sharpe = float(m.avg_return_pct / m.return_std_pct * math.sqrt(rets.size))
         m.t_stat = float(m.avg_return_pct / (m.return_std_pct / math.sqrt(rets.size)))
-        # Two-sided p-value from the normal approximation of the t-statistic.
-        m.p_value = float(2 * (1 - _norm_cdf(abs(m.t_stat))))
+        # Two-sided p-value from the exact Student-t tail (df = trades - 1).
+        # The normal approximation this replaced was too generous on small
+        # samples, which is exactly where a strategy is easiest to fool.
+        m.p_value = _stats.t_two_sided_p(m.t_stat, int(rets.size) - 1)
+        m.extra["p_value_backend"] = _stats.backend()
 
     lo, hi = _bootstrap_ci(pnls)
     m.expectancy_ci_low = lo
@@ -154,4 +159,4 @@ def compute(trade_pnls: list[float], *, trade_returns_pct: list[float] | None = 
 
 
 def _norm_cdf(x: float) -> float:
-    return 0.5 * (1 + math.erf(x / math.sqrt(2)))
+    return _stats.normal_cdf(x)

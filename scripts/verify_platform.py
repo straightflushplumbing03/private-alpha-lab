@@ -186,6 +186,21 @@ def main() -> int:
     if not required_triggers <= triggers:
         hard_fail.append("append-only audit triggers missing")
 
+    # 8b. Statistics backend: exact t-tails need scipy. Without it the platform
+    #     still runs but small-sample p-values are normal-approximated, which is
+    #     optimistic. Report which backend is live rather than assume.
+    from pal import stats as _stats
+    _section("statistics backend")
+    report["stats_backend"] = {
+        "backend": _stats.backend(),
+        "exact_t_p_values": _stats.have_scipy(),
+        "note": ("scipy present: p-values use the exact Student-t tail"
+                 if _stats.have_scipy() else
+                 "scipy absent: falling back to the normal approximation "
+                 "(optimistic on small samples); install scipy for exact tails"),
+    }
+    print(json.dumps(report["stats_backend"], indent=2))
+
     # 9. HTTP security headers on the dashboard.
     _section("http security headers")
     from pal.api.app import create_app

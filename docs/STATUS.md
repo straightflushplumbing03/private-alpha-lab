@@ -23,8 +23,9 @@ and tested from what is built but not proven, and from what is blocked.
    multiple-testing safeguards.
 6. **Paper-trading architecture** — historical replay and forward observation,
    separated and labelled; no live order routing.
-7. **Automated tests** — **157 passing** locally and in CI
-   (`.github/workflows/verify.yml`, green on `pal/platform`).
+7. **Automated tests** — **170 passing** locally and in CI
+   (`.github/workflows/verify.yml`). The workflow runs on pull requests and on
+   pushes to **both** `main` and `Main` (see the branch note below).
 8. **Setup and deployment instructions** — `docs/DEPLOYMENT.md`, `README.md`.
 9. **Provider spend protection** — paid providers disabled and capped at zero by
    default; verified by `tests/test_hardening.py` and `scripts/verify_platform.py`.
@@ -45,6 +46,21 @@ and tested from what is built but not proven, and from what is blocked.
     causal regime (trend up/down, range low/high vol) and attributes
     train+validation trades to the regime in force at entry. A strategy whose
     trades concentrate in one regime is flagged `regime_concentrated` in ranking.
+14. **Exact statistics backend** — `pal/stats.py` uses `scipy` when present for
+    exact Student-t p-values and precise normal CDF/PPF, and falls back to the
+    platform's own approximations otherwise. The two-sided p-value now uses the
+    **t** distribution (df = trades - 1), which is strictly more conservative
+    than the normal approximation on small samples — where a strategy is easiest
+    to fool. The live backend is recorded on every metrics object and reported by
+    `scripts/verify_platform.py`. New dependency: `scipy` (optional; listed in
+    `requirements.txt`).
+15. **Point-in-time universe loading** — `Universe.load_csv()` imports genuine
+    membership from a CSV (`symbol,effective_from[,effective_to,reason]`),
+    `Universe.load_current_symbols()` records a current listing list **labelled
+    as survivorship-biased**, and `python -m pal.cli universe --csv FILE` /
+    `--as-of DATE` drives both. Malformed files are rejected with a clear error
+    rather than partially imported. This is the mechanism that removes the
+    survivorship-bias blocker; it still needs a real membership file supplied.
 
 ## Built but not proven on real data
 
@@ -66,11 +82,16 @@ and tested from what is built but not proven, and from what is blocked.
    remain blocked, so `stooq` is left in place for other egresses.
    Caveat: `yfinance` is unofficial — no SLA, terms ambiguous, not for
    redistribution; intraday history is short (1m ≈ 7 days, 5m ≈ 60 days).
-2. **No point-in-time universe is loaded.** Results are survivorship-biased until
-   a universe is supplied. The platform states this plainly
-   (`Universe.coverage_note()`).
-3. **`scipy` is not installed.** The platform uses its own normal approximations
-   for the deflated Sharpe and p-values; they are approximations, not exact.
+2. **No point-in-time universe is *loaded* by default.** Results are
+   survivorship-biased until a membership file is supplied. The platform states
+   this plainly (`Universe.coverage_note()`) and now provides the loading path
+   (`pal.cli universe --csv`). Supplying a genuine point-in-time membership list
+   is a **data** task, not a code task; the code no longer blocks it.
+3. **~~`scipy` is not installed.~~ RESOLVED (2026-11-07).** `scipy` is now a
+   listed (optional) dependency. When present, p-values use the exact Student-t
+   tail and normal CDF/PPF are exact; without it the platform falls back to its
+   own approximations. `scripts/verify_platform.py` reports the live backend, so
+   a result is never silently labelled exact when it is not.
 4. **The exchange calendar is small and bounded** (`pal/data/calendar.py`). It is
    not a licensed trading calendar.
 5. **Float is not point-in-time.** `yfinance` returns the current float only.
@@ -89,6 +110,13 @@ and tested from what is built but not proven, and from what is blocked.
 1. Fetch genuine data with the `yfinance` adapter (free, no key) and re-run the
    campaigns to replace synthetic results with real ones:
    `python -m pal.cli fetch --adapter yfinance --symbol MNQ --interval 5m ...`
-2. Load a point-in-time universe to remove survivorship bias.
-3. If desired, install `scipy` for exact multiple-testing statistics.
+2. Load a point-in-time universe to remove survivorship bias:
+   `python -m pal.cli universe --csv membership.csv` (then re-run campaigns).
+3. ~~If desired, install `scipy` for exact multiple-testing statistics.~~ Done;
+   `scipy` is listed in `requirements.txt`.
 4. Add a second GitHub collaborator so the review gate on PRs is enforceable.
+5. **Consolidate the default branch.** The repository currently has two branches
+   with identical content, `Main` (the default) and `main`. Branch names are
+   case-sensitive, so CI and docs can drift between them. Pick one (lowercase
+   `main` matches every doc and the workflow) and delete the other. The workflow
+   now lists both so CI runs either way in the meantime.

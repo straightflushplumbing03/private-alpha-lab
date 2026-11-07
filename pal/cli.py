@@ -244,6 +244,29 @@ def cmd_lookahead(args) -> int:
     return 0 if report["clean"] else 1
 
 
+def cmd_universe(args) -> int:
+    """Load or inspect point-in-time universe membership."""
+    svc = ResearchService(_db())
+    universe = svc.universe
+    if args.csv:
+        try:
+            out = universe.load_csv(args.csv)
+        except (ValueError, OSError) as exc:
+            print(f"universe import failed: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps(out, indent=2))
+        print(f"note: {universe.coverage_note()}")
+        return 0
+    if args.as_of:
+        members = universe.as_of(args.as_of)
+        print(json.dumps({"as_of": args.as_of, "count": len(members),
+                          "symbols": members}, indent=2))
+        return 0
+    print(universe.export())
+    print(f"note: {universe.coverage_note()}")
+    return 0
+
+
 def cmd_verify(args) -> int:
     """Report platform readiness without claiming anything untested."""
     db = _db()
@@ -382,6 +405,12 @@ def build_parser() -> argparse.ArgumentParser:
     la = sub.add_parser("lookahead", help="audit features for look-ahead leakage")
     la.add_argument("--dataset", type=int, required=True, help="dataset id")
     la.set_defaults(func=cmd_lookahead)
+
+    un = sub.add_parser("universe", help="load or inspect point-in-time universe membership")
+    un.add_argument("--csv", help="import membership from a CSV "
+                                  "(columns: symbol,effective_from[,effective_to,reason])")
+    un.add_argument("--as-of", help="date to inspect membership for (YYYY-MM-DD)")
+    un.set_defaults(func=cmd_universe)
 
     sub.add_parser("seed", help="load demo datasets").set_defaults(func=cmd_seed)
     sub.add_parser("serve", help="run the dashboard server").set_defaults(func=cmd_serve)

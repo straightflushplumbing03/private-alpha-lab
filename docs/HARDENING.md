@@ -87,12 +87,14 @@ cap. Defaults: paid disabled, monthly cap 0. Every paid call is recorded in
 
 ## Tests
 
-`tests/test_hardening.py` adds 25 targeted tests: append-only enforcement,
+`tests/test_hardening.py` adds 30 targeted tests: append-only enforcement,
 lifecycle, budget enforcement, forward-observation isolation, session-aware
-quality, point-in-time universe, purge/embargo, sensitivity, block bootstrap and
-asset-class separation. `tests/test_hardening_security.py` adds the security
-hardening tests. `tests/test_futures_regimes.py` adds futures-spec, multiplier,
-look-ahead and regime tests. Full suite: **157 passing**.
+quality, point-in-time universe (including CSV import and malformed-file
+rejection), purge/embargo, sensitivity, block bootstrap and asset-class
+separation. `tests/test_hardening_security.py` adds the security hardening tests.
+`tests/test_futures_regimes.py` adds futures-spec, multiplier, look-ahead and
+regime tests. `tests/test_stats.py` adds statistics-backend tests. Full suite:
+**170 passing**.
 
 ## Second hardening pass (data realism, look-ahead, regimes)
 
@@ -111,6 +113,26 @@ look-ahead and regime tests. Full suite: **157 passing**.
   all profit came from one regime. `pal/backtest/regimes.py` attributes trades to
   causal regimes and ranking flags a strategy that leans on one.
 
+## Third hardening pass (exact statistics, universe loading)
+
+- **Exact statistics.** `pal/stats.py` is the single statistics layer. It uses
+  `scipy` when present and falls back to the platform's own approximations when
+  it is not, so the platform still installs on a bare box. The important fix:
+  the two-sided p-value now uses the **Student-t** tail with `df = trades - 1`
+  instead of the normal approximation. The normal tail is too light on small
+  samples, so the old p-values were optimistic — exactly where a strategy is
+  easiest to fool. `metrics.extra["p_value_backend"]` and
+  `scripts/verify_platform.py` record which backend produced a number.
+- **Point-in-time universe loading.** `Universe.load_csv()` imports membership
+  from `symbol,effective_from[,effective_to,reason]`; `load_current_symbols()`
+  records a current listing list but labels it survivorship-biased; and
+  `python -m pal.cli universe --csv FILE | --as-of DATE` drives both. A malformed
+  file raises rather than importing partial data.
+- **CI branch fix.** The default branch became `Main` (capital M) while the
+  workflow triggered only on `main`. Branch names are case-sensitive, so
+  post-merge CI was silently skipping the default branch. The workflow now lists
+  both.
+
 ## Verification
 
 `scripts/verify_platform.py` exercises the real code paths and reports honestly.
@@ -123,10 +145,11 @@ or the dashboard's security headers are relaxed). It is wired into CI.
 
 - No genuine market data is present. Equities and futures campaigns ran against
   **synthetic** data, so every result is a platform test, not a finding.
-- No point-in-time universe is loaded; results are survivorship-biased until one
-  is supplied.
-- `scipy` is not installed; the platform uses its own normal approximations, so
-  the deflated-Sharpe and p-value figures are approximations, not exact.
+- No point-in-time universe is loaded by default; results are survivorship-biased
+  until a membership file is supplied. The loading path now exists
+  (`python -m pal.cli universe --csv`), so this is a data task, not a code gap.
+- `scipy` is now a listed dependency; when installed, p-values are exact. Without
+  it the platform falls back to its own approximations (and says so).
 - The exchange calendar is small and bounded; it is not a licensed calendar.
 - Free intraday sources (float, premarket volume, news) are not integrated; the
   CSV adapter accepts user-supplied data for these.

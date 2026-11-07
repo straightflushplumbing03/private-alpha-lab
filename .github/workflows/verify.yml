@@ -1,9 +1,15 @@
 name: verify
 
+# Run on PRs to any branch, and on pushes to the default branch.
+# NOTE: the repository currently has two branches with identical content,
+# `Main` (the default) and `main` (referenced by the docs). Branch names are
+# case-sensitive, so BOTH must be listed or post-merge CI silently skips the
+# default branch. Consolidating to a single branch removes the need for this.
 on:
   push:
-    branches: [main]
+    branches: [main, Main]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   test:

@@ -10,5 +10,10 @@ requests>=2.31,<3
 # Unofficial Yahoo Finance wrapper. Not required for the core platform.
 yfinance>=0.2,<2
 
+# Optional: exact statistics (Student-t p-values, precise normal CDF/PPF).
+# The platform falls back to its own normal approximations when absent, so this
+# is not required, but it makes small-sample p-values exact.
+scipy>=1.11,<2
+
 # Testing
 pytest>=7.4,<10
