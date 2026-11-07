@@ -1,0 +1,154 @@
+"""Research service — orchestration used by both the CLI and the HTTP API.
+
+Keeps the "what does the platform actually do" logic in one place so the API
+and the command line cannot drift apart.
+"""
+from __future__ import annotations
+
+from pal.backtest.costs import EQUITY_DEFAULT, FUTURES_DEFAULT, CostModel
+from pal.data.service import MarketDataService
+from pal.db import Database
+from pal.discovery.engine import DiscoveryEngine, generate_combination_candidates
+from pal.discovery.patterns import (
+    compare_single_vs_combo,
+    discover_combinations,
+    discover_single_features,
+)
+from pal.experiments.store import ExperimentStore
+from pal.paper.simulator import PaperExecution, PaperTrader
+from pal.ranking import rank_experiments, validated
+from pal.strategies.library import library as strategy_library
+from pal.strategies.registry import StrategyRegistry
+from pal.strategies.spec import StrategySpec
+
+
+def cost_for(asset_class: str) -> CostModel:
+    return FUTURES_DEFAULT if asset_class == "futures" else EQUITY_DEFAULT
+
+
+class ResearchService:
+    def __init__(self, db: Database):
+        self.db = db
+        self.data = MarketDataService(db)
+        self.experiments = ExperimentStore(db)
+        self.registry = StrategyRegistry(db)
+        self.discovery = DiscoveryEngine(db, store=self.experiments, registry=self.registry)
+        self.paper = PaperTrader(db)
+
+    # -- data ------------------------------------------------------------
+    def fetch_dataset(self, *, adapter: str, symbol: str, interval: str,
+                      start: str, end: str, name: str | None = None) -> dict:
+        dataset_id, md = self.data.fetch_and_store(
+            adapter, symbol, interval=interval, start=start, end=end, dataset_name=name)
+        return {
+            "dataset_id": dataset_id,
+            "provenance": md.provenance.to_dict(),
+            "quality": md.extras.get("quality", {}),
+        }
+
+    # -- strategies ------------------------------------------------------
+    def strategies(self) -> list[dict]:
+        out = []
+        for key, spec in strategy_library().items():
+            out.append({
+                "key": key, "description": spec.description,
+                "hypothesis": spec.hypothesis, "direction": spec.direction,
+                "config": spec.config(),
+            })
+        return out
+
+    # -- campaigns -------------------------------------------------------
+    def run_campaign(self, *, dataset_id: int, include_generated: bool = True,
+                     quantile: float = 0.8, asset_class: str | None = None,
+                     notes: str = "") -> dict:
+        ds = self.data.get_dataset(dataset_id)
+        if not ds:
+            raise ValueError(f"dataset {dataset_id} not found")
+        frame = self.data.load_frame(dataset_id)
+        if frame.empty:
+            raise ValueError("dataset has no bars")
+        asset_class = asset_class or ds["asset_class"] or "equity"
+        cost = cost_for(asset_class)
+
+        candidates = list(strategy_library().values())
+        if include_generated:
+            candidates += generate_combination_candidates(frame, quantile=quantile)
+
+        result = self.discovery.run_campaign(
+            frame=frame, dataset_id=dataset_id, cost=cost,
+            symbol=ds["symbol"], asset_class=asset_class,
+            candidates=candidates, notes=notes,
+        )
+        result["dataset"] = ds
+        return result
+
+    def run_single_experiment(self, *, dataset_id: int, strategy_key: str,
+                              strategy_version: int | None = None) -> dict:
+        ds = self.data.get_dataset(dataset_id)
+        if not ds:
+            raise ValueError(f"dataset {dataset_id} not found")
+        frame = self.data.load_frame(dataset_id)
+        if strategy_version is not None:
+            row = self.registry.get(strategy_key, strategy_version)
+            if not row:
+                raise ValueError("strategy version not found")
+            import json
+            cfg = json.loads(row["config_json"])
+            spec = StrategySpec.from_config(
+                cfg, description=cfg.get("description", ""),
+                hypothesis=cfg.get("hypothesis", ""))
+        else:
+            spec = strategy_library().get(strategy_key)
+            if spec is None:
+                raise ValueError(f"unknown strategy: {strategy_key}")
+        cost = cost_for(ds["asset_class"])
+        from pal.backtest.validation import chronological_split
+        split = chronological_split(len(frame))
+        return self.discovery.run_experiment(
+            spec=spec, frame=frame, dataset_id=dataset_id, cost=cost,
+            symbol=ds["symbol"], asset_class=ds["asset_class"], split=split,
+            walk_forward=True, n_trials=1, starting_equity=100_000.0,
+            notes="single experiment",
+        )
+
+    # -- pattern discovery ----------------------------------------------
+    def discover_patterns(self, *, dataset_id: int, horizon: int = 5,
+                          quantile: float = 0.8) -> dict:
+        frame = self.data.load_frame(dataset_id)
+        if frame.empty:
+            raise ValueError("dataset has no bars")
+        singles = discover_single_features(frame, horizon=horizon, quantile=quantile)
+        combos = discover_combinations(frame, horizon=horizon, quantile=quantile)
+        return {
+            "single_features": [s.to_dict() for s in singles],
+            "combinations": [c.to_dict() for c in combos],
+            "comparison": compare_single_vs_combo(singles, combos),
+        }
+
+    # -- paper -----------------------------------------------------------
+    def run_paper(self, *, dataset_id: int, strategy_key: str) -> dict:
+        ds = self.data.get_dataset(dataset_id)
+        if not ds:
+            raise ValueError(f"dataset {dataset_id} not found")
+        frame = self.data.load_frame(dataset_id)
+        spec = strategy_library().get(strategy_key)
+        if spec is None:
+            raise ValueError(f"unknown strategy: {strategy_key}")
+        cost = cost_for(ds["asset_class"])
+        result = self.paper.run(spec=spec, frame=frame, symbol=ds["symbol"],
+                                cost=cost, dataset_id=dataset_id)
+        return result.to_dict()
+
+    # -- ranking ---------------------------------------------------------
+    def ranking(self, *, limit: int = 25) -> dict:
+        exps = self.experiments.list(limit=1000)
+        runs = self.paper.list_runs(limit=1000)
+        paper_returns = {}
+        for r in runs:
+            start = r["starting_equity"] or 1
+            paper_returns[r["strategy_key"]] = (r["last_equity"] - start) / start
+        ranked = rank_experiments(exps, paper_by_strategy=paper_returns)
+        return {
+            "ranked": [r.to_dict() for r in ranked[:limit]],
+            "validated": [r.to_dict() for r in validated(ranked)[:limit]],
+        }

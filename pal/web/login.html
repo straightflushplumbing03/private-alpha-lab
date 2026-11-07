@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Sign in — Private Alpha Lab</title>
+<link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body>
+  <div class="login-wrap">
+    <div class="card login-card">
+      <h1>Private Alpha Lab</h1>
+      <div class="sub">Quantitative research platform — private access</div>
+      <form class="stack" id="login-form" autocomplete="on">
+        <div>
+          <label for="email">Email</label>
+          <input id="email" name="email" type="email" autocomplete="username" required>
+        </div>
+        <div>
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required>
+        </div>
+        <div class="err" id="err"></div>
+        <button type="submit" id="submit">Sign in</button>
+      </form>
+      <div class="small muted" style="margin-top:12px">
+        Access is restricted to registered researchers. There is no public
+        sign-up; accounts are created by an administrator on the host.
+      </div>
+    </div>
+  </div>
+<script>
+const form = document.getElementById('login-form');
+const err = document.getElementById('err');
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  err.textContent = '';
+  const btn = document.getElementById('submit');
+  btn.disabled = true;
+  try {
+    const res = await fetch('/api/login', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        email: document.getElementById('email').value,
+        password: document.getElementById('password').value,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) { err.textContent = data.error || 'Sign in failed.'; return; }
+    window.location.href = '/';
+  } catch (ex) {
+    err.textContent = 'Network error.';
+  } finally {
+    btn.disabled = false;
+  }
+});
+</script>
+</body>
+</html>

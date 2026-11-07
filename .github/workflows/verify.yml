@@ -1,0 +1,37 @@
+name: verify
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run test suite
+        run: python -m pytest tests/ -q
+
+      - name: Safety invariant checks
+        run: python -m pytest tests/test_safety_invariants.py -q
+
+      - name: CLI smoke test (init, seed, campaign)
+        env:
+          PAL_DATA_DIR: ${{ runner.temp }}/pal-ci
+        run: |
+          python -m pal.cli init
+          python -m pal.cli create-user --email ci@pal.local --password 'ci-only-password'
+          python -m pal.cli fetch --adapter synthetic --symbol MNQ --interval 5m --start 2024-01-01 --end 2024-02-01
+          python -m pal.cli campaign --dataset 1 --no-generated
+          python -m pal.cli backup

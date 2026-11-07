@@ -1,6 +1,116 @@
 # Private Alpha Lab
 
-Private quantitative trading **research** platform for US equities and futures.
+A private quantitative trading **research** platform for US equities and futures.
+It discovers candidate strategies, backtests them with realistic costs, validates
+them out of sample, discovers statistical patterns, ranks them on multiple
+measures, and **paper-trades** the survivors.
 
-Research only. No live trading. See the platform branch / pull request for the
-full implementation, documentation and tests.
+> **Research only. No live trading.**
+> There is no broker connection and no order-routing code anywhere in this
+> repository. The paper-trading module simulates fills against recorded data.
+> Nothing here is investment advice and no historical result is guaranteed.
+
+---
+
+## What is built
+
+| Module | Status | Location |
+|---|---|---|
+| 1. Research dashboard (web UI + JSON API) | working | `pal/api/`, `pal/web/` |
+| 2. Market data adapters + provenance | working | `pal/data/` |
+| 3. Strategy discovery engine | working | `pal/discovery/`, `pal/strategies/` |
+| 4. Backtesting + costs + validation | working | `pal/backtest/` |
+| 5. Pattern discovery + experiment store | working | `pal/discovery/patterns.py`, `pal/experiments/` |
+| 6. Paper trading simulator | working | `pal/paper/` |
+| 7. Strategy ranking | working | `pal/ranking/` |
+| 8. Security, auth, backups, logging | working | `pal/security/`, `pal/db/`, `pal/logging_setup.py` |
+
+Every experiment is stored, including ones that produced no trades or lost
+money. Nothing is deleted, and in-sample results are never presented as
+out-of-sample results.
+
+---
+
+## Quick start
+
+Requires Python 3.11+.
+
+```bash
+git clone https://github.com/straightflushplumbing03/private-alpha-lab.git
+cd private-alpha-lab
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+
+# 1. Initialize the database (default location ./var/pal.sqlite3)
+python -m pal.cli init
+
+# 2. Create a researcher account (there is no public sign-up)
+python -m pal.cli create-user --email you@example.com
+
+# 3. Load demo data so the dashboard is not empty
+python -m pal.cli seed
+
+# 4. Run a discovery campaign against dataset 1
+python -m pal.cli campaign --dataset 1
+
+# 5. Start the dashboard
+python -m pal.cli serve
+# open http://127.0.0.1:12000  (sign in with the account you created)
+```
+
+Run the tests:
+
+```bash
+python -m pytest tests/ -q          # 87 tests
+python scripts/smoke_test.py        # end-to-end sanity check
+```
+
+---
+
+## Command-line reference
+
+```
+python -m pal.cli init                      # create the database
+python -m pal.cli create-user --email E      # create an account (prompts for password)
+python -m pal.cli fetch --adapter A --symbol S --interval I --start D --end D
+python -m pal.cli campaign --dataset N       # run all strategies + generated combinations
+python -m pal.cli experiment --dataset N --strategy KEY
+python -m pal.cli patterns --dataset N       # single-feature vs combination search
+python -m pal.cli paper --dataset N --strategy KEY
+python -m pal.cli rank                       # rank all stored experiments
+python -m pal.cli backup --keep 10
+python -m pal.cli seed                       # load demo datasets
+python -m pal.cli serve                      # run the dashboard
+```
+
+## Research universes
+
+**Equities (small-cap momentum / reversal):** price $0.50–$5, float under
+25M, relative volume ≥ 2x, premarket volume ≥ 1M, news catalysts, tight
+spreads. Larger-cap stocks are also researched for alternative setups.
+
+**Futures:** MNQ, MES, NQ, ES — intraday and swing opportunities studied
+separately.
+
+These are **screening criteria**, not proven edges. The platform is built to
+test hypotheses like these honestly, not to assume they work.
+
+---
+
+## Documentation
+
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — how the modules fit together
+- [`docs/EXPERIMENTS.md`](docs/EXPERIMENTS.md) — experiment methodology and the fields recorded
+- [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) — running, configuring and operating the platform
+- [`docs/SECURITY.md`](docs/SECURITY.md) — security model and the no-live-trading guarantee
+- [`docs/DATA.md`](docs/DATA.md) — data sources, provenance and licensing limits
+
+## Configuration
+
+All settings come from environment variables (see `.env.example`). Safe
+defaults apply when unset: authentication **on**, live trading **off**, the
+server bound to `127.0.0.1`, data under `./var/`. No secret is ever committed.
+
+## License
+
+Private and proprietary. Not for redistribution.
