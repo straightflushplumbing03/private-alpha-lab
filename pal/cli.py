@@ -1,0 +1,398 @@
+"""Command-line interface.
+
+Examples
+--------
+    python -m pal.cli init
+    python -m pal.cli create-user --email me@example.com --password '...'
+    python -m pal.cli fetch --adapter synthetic --symbol MNQ --interval 5m \
+        --start 2024-01-01 --end 2024-06-01
+    python -m pal.cli campaign --dataset 1
+    python -m pal.cli patterns --dataset 1
+    python -m pal.cli paper --dataset 1 --strategy fut_vwap_reversion
+    python -m pal.cli rank
+    python -m pal.cli backup
+    python -m pal.cli serve
+"""
+from __future__ import annotations
+
+import argparse
+import getpass
+import json
+import sys
+
+from pal.api.services import ResearchService
+from pal.config import assert_research_only, load_settings
+from pal.data.service import MarketDataService
+from pal.db import Database
+from pal.db.backup import backup as db_backup
+from pal.db.backup import list_backups, verify_latest
+from pal.security.auth import AuthService
+
+
+def _db() -> Database:
+    settings = load_settings()
+    assert_research_only()
+    settings.ensure_dirs()
+    db = Database(settings.resolved_db_path)
+    db.initialize()
+    return db
+
+
+def cmd_init(args) -> int:
+    settings = load_settings()
+    assert_research_only()
+    settings.ensure_dirs()
+    db = Database(settings.resolved_db_path)
+    db.initialize()
+    print(f"initialized database at {settings.resolved_db_path}")
+    print(f"data dir: {settings.data_dir}")
+    return 0
+
+
+def cmd_create_user(args) -> int:
+    db = _db()
+    password = args.password
+    if not password:
+        password = getpass.getpass("password: ")
+        confirm = getpass.getpass("confirm: ")
+        if password != confirm:
+            print("passwords do not match", file=sys.stderr)
+            return 2
+    auth = AuthService(db)
+    try:
+        uid = auth.create_user(args.email, password, role=args.role)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"created user id={uid} email={args.email} role={args.role}")
+    return 0
+
+
+def cmd_fetch(args) -> int:
+    db = _db()
+    svc = MarketDataService(db)
+    dataset_id, md = svc.fetch_and_store(
+        args.adapter, args.symbol, interval=args.interval,
+        start=args.start, end=args.end,
+        include_float=getattr(args, "float", False),
+        include_premarket=getattr(args, "premarket", False),
+        benchmark=getattr(args, "benchmark", None))
+    print(json.dumps({
+        "dataset_id": dataset_id,
+        "provenance": md.provenance.to_dict(),
+        "quality": md.extras.get("quality", {}),
+    }, indent=2))
+    return 0
+
+
+def cmd_campaign(args) -> int:
+    db = _db()
+    svc = ResearchService(db)
+    out = svc.run_campaign(dataset_id=args.dataset,
+                           include_generated=not args.no_generated,
+                           quantile=args.quantile)
+    for r in out["results"]:
+        if r.get("status") == "failed":
+            print(f"{r['strategy_key'][:42]:42s} {'failed':14s} {r.get('error', '')[:60]}")
+            continue
+        m = r["in_sample"]
+        oos = r["out_of_sample"]
+        print(f"{r['strategy_key'][:42]:42s} {r['status']:14s} "
+              f"trades={m['trades']:4d} oos={oos['trades']:4d} "
+              f"exp={m['expectancy']:+.4f} dsr={r['deflated']['dsr']:.3f}")
+    print(f"\n{out['n_candidates']} candidates evaluated; all records stored.")
+    return 0
+
+
+
+def cmd_experiment(args) -> int:
+    db = _db()
+    svc = ResearchService(db)
+    out = svc.run_single_experiment(dataset_id=args.dataset, strategy_key=args.strategy)
+    print(json.dumps({k: out[k] for k in
+                      ("run_id", "strategy_key", "status", "in_sample",
+                       "out_of_sample", "deflated")}, indent=2))
+    return 0
+
+
+def cmd_patterns(args) -> int:
+    db = _db()
+    svc = ResearchService(db)
+    out = svc.discover_patterns(dataset_id=args.dataset, horizon=args.horizon,
+                                quantile=args.quantile)
+    print("Top single features:")
+    for s in out["single_features"][:10]:
+        print(f"  {s['feature']:22s} {s['condition']:>14s} n={s['n']:5d} "
+              f"lift={s['lift']:+.5f} p_adj={s['p_adjusted']:.4f}")
+    print("\nTop combinations:")
+    for c in out["combinations"][:10]:
+        print(f"  {str(c['features']):46s} n={c['n']:5d} "
+              f"lift={c['lift']:+.5f} p_adj={c['p_adjusted']:.4f}")
+    print("\nComparison:", json.dumps(out["comparison"], indent=2))
+    return 0
+
+
+def cmd_paper(args) -> int:
+    db = _db()
+    svc = ResearchService(db)
+    out = svc.run_paper(dataset_id=args.dataset, strategy_key=args.strategy)
+    print(json.dumps({"run_id": out["run_id"], "closed_trades": out["closed_trades"],
+                      "realized_pnl": out["realized_pnl"],
+                      "orders": len(out["orders"])}, indent=2))
+    return 0
+
+
+def cmd_rank(args) -> int:
+    db = _db()
+    svc = ResearchService(db)
+    out = svc.ranking(limit=args.limit)
+    for r in out["ranked"]:
+        print(f"{r['score']:6.2f}  {r['strategy_key'][:44]:44s} {','.join(r['flags'])}")
+    print(f"\nvalidated (OOS-supported, no disqualifying flag): {len(out['validated'])}")
+    return 0
+
+
+def cmd_forward(args) -> int:
+    db = _db()
+    svc = ResearchService(db)
+    out = svc.run_forward_observation(dataset_id=args.dataset, strategy_key=args.strategy)
+    print(json.dumps({"run_id": out["run_id"], "mode": out["mode"],
+                      "label": out["label"],
+                      "hypothetical_pnl": out["hypothetical_pnl"],
+                      "signals": len(out["observations"])}, indent=2))
+    return 0
+
+
+def cmd_history(args) -> int:
+    db = _db()
+    svc = ResearchService(db)
+    counts = svc.experiments.counts()
+    print("experiment counts:", json.dumps(counts, indent=2))
+    print("search history (strategy, version, status, n):")
+    for row in svc.search_history():
+        print(f"  {row['strategy_key'][:40]:40s} v{row['strategy_version']:<3d} "
+              f"{row['status']:12s} n={row['n']}")
+    return 0
+
+
+def cmd_invalidate(args) -> int:
+    db = _db()
+    svc = ResearchService(db)
+    try:
+        out = svc.invalidate_experiment(args.run_id, args.reason)
+    except KeyError:
+        print("experiment not found", file=sys.stderr)
+        return 1
+    print(json.dumps(out, indent=2))
+    return 0
+
+
+def cmd_budget(args) -> int:
+    db = _db()
+    svc = ResearchService(db)
+    print(json.dumps(svc.provider_budget(), indent=2))
+    return 0
+
+
+
+def cmd_backup(args) -> int:
+    settings = load_settings()
+    db = Database(settings.resolved_db_path)
+    if not settings.resolved_db_path.exists():
+        print("no database to back up", file=sys.stderr)
+        return 1
+    path = db_backup(settings.resolved_db_path, settings.backups_dir, keep=args.keep)
+    print(f"backup written: {path}")
+    for b in list_backups(settings.backups_dir):
+        print(f"  {b['path']} ({b['size']} bytes, {b['modified']})")
+    check = verify_latest(settings.backups_dir)
+    print(f"verify: {'OK' if check['ok'] else 'FAILED'} "
+          f"{check.get('integrity', check.get('error', ''))}")
+    return 0 if check["ok"] else 1
+
+
+def cmd_futures(args) -> int:
+    """Show contract specifications and the roll schedule for a root."""
+    from datetime import date
+    from pal.data.futures import CONTRACTS, contract_for, roll_schedule
+
+    if args.root:
+        c = contract_for(args.root)
+        if c is None:
+            print(f"no contract spec recorded for {args.root}", file=sys.stderr)
+            return 1
+        out = {"contract": c.to_dict()}
+        if args.start and args.end:
+            out["roll_schedule"] = roll_schedule(
+                c.root, date.fromisoformat(args.start), date.fromisoformat(args.end))
+        print(json.dumps(out, indent=2))
+        return 0
+    print(json.dumps({k: v.to_dict() for k, v in CONTRACTS.items()}, indent=2))
+    return 0
+
+
+def cmd_lookahead(args) -> int:
+    """Audit the feature library for look-ahead leakage on a real dataset."""
+    from pal.backtest.lookahead import audit_features
+
+    svc = ResearchService(_db())
+    frame = svc.data.load_frame(args.dataset)
+    report = audit_features(frame)
+    print(json.dumps({k: report[k] for k in
+                      ("features_checked", "clean", "features_skipped", "leaks")},
+                     indent=2))
+    return 0 if report["clean"] else 1
+
+
+def cmd_verify(args) -> int:
+    """Report platform readiness without claiming anything untested."""
+    db = _db()
+    svc = ResearchService(db)
+    report = {
+        "research_only_guard": "passed (assert_research_only() did not abort)",
+        "live_trading": False,
+        "datasets": len(svc.data.list_datasets()),
+        "experiments": svc.experiments.counts(),
+        "provider_budget": svc.provider_budget(),
+        "universe_note": svc.universe_note(),
+        "backup": verify_latest(load_settings().backups_dir),
+    }
+    print(json.dumps(report, indent=2))
+    return 0
+
+
+
+def cmd_seed(args) -> int:
+    """Load demo datasets so the dashboard is not empty on first run."""
+    db = _db()
+    svc = ResearchService(db)
+    plan = [
+        ("synthetic", "MNQ", "5m", "2024-01-01", "2024-06-01"),
+        ("synthetic", "ES", "5m", "2024-01-01", "2024-06-01"),
+        ("synthetic", "ABCD", "1m", "2024-03-01", "2024-05-01"),
+    ]
+    for adapter, symbol, interval, start, end in plan:
+        out = svc.fetch_dataset(adapter=adapter, symbol=symbol, interval=interval,
+                                start=start, end=end)
+        print(f"dataset {out['dataset_id']} {symbol} {interval} "
+              f"rows={out['provenance']['row_count']}")
+    return 0
+
+
+def cmd_serve(args) -> int:
+    from pal.api.app import create_app
+
+    settings = load_settings()
+    assert_research_only()
+    settings.ensure_dirs()
+    db = Database(settings.resolved_db_path)
+    db.initialize()
+    app = create_app(db, settings)
+    print(f"Private Alpha Lab on http://{settings.host}:{settings.port}")
+    if settings.auth_required:
+        auth = AuthService(db)
+        if auth.user_count() == 0:
+            print("WARNING: authentication is required but no users exist yet.")
+            print("Create one with: python -m pal.cli create-user --email you@example.com")
+    app.run(host=settings.host, port=settings.port, debug=settings.debug)
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="pal", description="Private Alpha Lab research CLI")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("init", help="initialize the database").set_defaults(func=cmd_init)
+
+    cu = sub.add_parser("create-user", help="create a researcher account")
+    cu.add_argument("--email", required=True)
+    cu.add_argument("--password", default="")
+    cu.add_argument("--role", default="researcher")
+    cu.set_defaults(func=cmd_create_user)
+
+    f = sub.add_parser("fetch", help="fetch and store a dataset")
+    f.add_argument("--adapter", required=True,
+                   choices=["synthetic", "stooq", "csv", "yfinance"])
+    f.add_argument("--symbol", required=True)
+    f.add_argument("--interval", default="1d")
+    f.add_argument("--start", default="2024-01-01")
+    f.add_argument("--end", default="2024-06-01")
+    f.add_argument("--float", action="store_true",
+                   help="yfinance only: attach current float")
+    f.add_argument("--premarket", action="store_true",
+                   help="yfinance only: include extended-hours bars")
+    f.add_argument("--benchmark", default=None,
+                   help="yfinance only: attach a benchmark close column")
+    f.set_defaults(func=cmd_fetch)
+
+    c = sub.add_parser("campaign", help="run a discovery campaign on a dataset")
+    c.add_argument("--dataset", type=int, required=True)
+    c.add_argument("--quantile", type=float, default=0.8)
+    c.add_argument("--no-generated", action="store_true")
+    c.set_defaults(func=cmd_campaign)
+
+    e = sub.add_parser("experiment", help="run one strategy against a dataset")
+    e.add_argument("--dataset", type=int, required=True)
+    e.add_argument("--strategy", required=True)
+    e.set_defaults(func=cmd_experiment)
+
+    d = sub.add_parser("patterns", help="run pattern discovery on a dataset")
+    d.add_argument("--dataset", type=int, required=True)
+    d.add_argument("--horizon", type=int, default=5)
+    d.add_argument("--quantile", type=float, default=0.8)
+    d.set_defaults(func=cmd_patterns)
+
+    pt = sub.add_parser("paper", help="run a paper-trading simulation")
+    pt.add_argument("--dataset", type=int, required=True)
+    pt.add_argument("--strategy", required=True)
+    pt.set_defaults(func=cmd_paper)
+
+    fw = sub.add_parser("forward", help="run a forward paper observation")
+    fw.add_argument("--dataset", type=int, required=True)
+    fw.add_argument("--strategy", required=True)
+    fw.set_defaults(func=cmd_forward)
+
+    hi = sub.add_parser("history", help="show experiment counts and search history")
+    hi.set_defaults(func=cmd_history)
+
+    iv = sub.add_parser("invalidate", help="invalidate an experiment (keeps the record)")
+    iv.add_argument("--run-id", required=True)
+    iv.add_argument("--reason", required=True)
+    iv.set_defaults(func=cmd_invalidate)
+
+    bg = sub.add_parser("budget", help="show provider spend and caps")
+    bg.set_defaults(func=cmd_budget)
+
+    r = sub.add_parser("rank", help="rank stored experiments")
+    r.add_argument("--limit", type=int, default=25)
+    r.set_defaults(func=cmd_rank)
+
+    b = sub.add_parser("backup", help="back up the database")
+    b.add_argument("--keep", type=int, default=10)
+    b.set_defaults(func=cmd_backup)
+
+    sub.add_parser("verify", help="report platform readiness").set_defaults(func=cmd_verify)
+
+    fu = sub.add_parser("futures", help="show futures contract specs / roll schedule")
+    fu.add_argument("--root", help="contract root, e.g. MNQ (omit to list all)")
+    fu.add_argument("--start", help="roll-schedule start date (YYYY-MM-DD)")
+    fu.add_argument("--end", help="roll-schedule end date (YYYY-MM-DD)")
+    fu.set_defaults(func=cmd_futures)
+
+    la = sub.add_parser("lookahead", help="audit features for look-ahead leakage")
+    la.add_argument("--dataset", type=int, required=True, help="dataset id")
+    la.set_defaults(func=cmd_lookahead)
+
+    sub.add_parser("seed", help="load demo datasets").set_defaults(func=cmd_seed)
+    sub.add_parser("serve", help="run the dashboard server").set_defaults(func=cmd_serve)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
