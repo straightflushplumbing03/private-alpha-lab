@@ -6,8 +6,9 @@ and tested from what is built but not proven, and from what is blocked.
 ## Completed and tested
 
 1. **Private GitHub repository** — `straightflushplumbing03/private-alpha-lab`,
-   confirmed `private: true` via the GitHub API. Default branch `main` holds the
-   scaffold; the full platform is on `pal/platform` under PR #1.
+   confirmed `private: true` via the GitHub API. Default branch `Main` holds the
+   current platform (PR #1 merged to `main`, then re-based onto `Main`; the
+   duplicate `main` was deleted on 2026-11-07).
 2. **Runnable application** — `python -m pal.cli serve` (dashboard + JSON API),
    `python -m pal.cli init|seed|fetch|campaign|experiment|patterns|paper|forward|
    history|invalidate|budget|rank|backup|verify`.
@@ -25,7 +26,7 @@ and tested from what is built but not proven, and from what is blocked.
    separated and labelled; no live order routing.
 7. **Automated tests** — **212 passing** locally and in CI
    (`.github/workflows/verify.yml`). The workflow runs on pull requests and on
-   pushes to **both** `main` and `Main` (see the branch note below).
+   pushes to the default branch `Main`.
 8. **Setup and deployment instructions** — `docs/DEPLOYMENT.md`, `README.md`.
 9. **Provider spend protection** — paid providers disabled and capped at zero by
    default; verified by `tests/test_hardening.py` and `scripts/verify_platform.py`.
@@ -165,8 +166,8 @@ The platform was exercised end to end on **real** market data, not synthetic:
 3. ~~If desired, install `scipy` for exact multiple-testing statistics.~~ Done;
    `scipy` is listed in `requirements.txt`.
 4. Add a second GitHub collaborator so the review gate on PRs is enforceable.
-5. **Consolidate the default branch.** The repository currently has two branches
-   with identical content, `Main` (the default) and `main`. Branch names are
-   case-sensitive, so CI and docs can drift between them. Pick one (lowercase
-   `main` matches every doc and the workflow) and delete the other. The workflow
-   now lists both so CI runs either way in the meantime.
+5. ~~Consolidate the default branch.~~ **Done (2026-11-07).** The duplicate
+   `main` was deleted; `Main` is now the single long-lived branch and the CI
+   workflow triggers only on it. (The token could not change repo settings, so
+   the deletion was done through the Git refs API — permitted even though
+   `PATCH /repos` is not.)

@@ -1,13 +1,13 @@
 name: verify
 
 # Run on PRs to any branch, and on pushes to the default branch.
-# NOTE: the repository currently has two branches with identical content,
-# `Main` (the default) and `main` (referenced by the docs). Branch names are
-# case-sensitive, so BOTH must be listed or post-merge CI silently skips the
-# default branch. Consolidating to a single branch removes the need for this.
+# The default branch is `Main` (capital M) and it is the ONLY long-lived branch:
+# the earlier duplicate `main` was deleted 2026-11-07. Branch names are
+# case-sensitive, so a rename here must match the default branch exactly or
+# post-merge CI silently skips it.
 on:
   push:
-    branches: [main, Main]
+    branches: [Main]
   pull_request:
   workflow_dispatch:
 
