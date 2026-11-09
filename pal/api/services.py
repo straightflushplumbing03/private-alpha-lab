@@ -7,7 +7,11 @@ from __future__ import annotations
 
 from pal.backtest.costs import EQUITY_DEFAULT, FUTURES_DEFAULT, CostModel
 from pal.data.budget import ProviderBudget
+from pal.data.coverage import CoverageReport
 from pal.data.futures import point_value
+from pal.data.ingest import DataIngestor, IngestionManifest
+from pal.data.intraday import plan_intraday
+from pal.data.security_master import SecurityMaster
 from pal.data.service import MarketDataService
 from pal.data.universe import Universe
 from pal.db import Database
@@ -41,6 +45,34 @@ class ResearchService:
         self.forward = ForwardObserver(db)
         self.universe = Universe(db)
         self.budget = ProviderBudget(db=db)
+        self.master = SecurityMaster(db)
+        self.ingest = DataIngestor(db)
+        self.manifest = IngestionManifest(db)
+        self.coverage = CoverageReport(db)
+
+    # -- data foundation -------------------------------------------------
+    def data_coverage(self) -> dict:
+        return self.coverage.build()
+
+    def data_coverage_text(self) -> str:
+        return self.coverage.render_text()
+
+    def security_master_stats(self) -> dict:
+        return self.master.stats()
+
+    def resolve_symbol(self, symbol: str, as_of: str) -> dict | None:
+        return self.master.resolve(symbol, as_of)
+
+    def ingestion_history(self, limit: int = 50) -> dict:
+        return {"recent": self.manifest.recent(limit=limit),
+                "summary": self.manifest.summary()}
+
+    def plan_intraday(self, *, symbol: str, asset_class: str, interval: str,
+                      start: str, end: str,
+                      extended_hours: bool = False) -> dict:
+        return plan_intraday(symbol, asset_class=asset_class, interval=interval,
+                             start=start, end=end,
+                             extended_hours=extended_hours).to_dict()
 
     # -- data ------------------------------------------------------------
     def fetch_dataset(self, *, adapter: str, symbol: str, interval: str,

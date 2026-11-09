@@ -22,7 +22,6 @@ import sys
 
 from pal.api.services import ResearchService
 from pal.config import assert_research_only, load_settings
-from pal.data.service import MarketDataService
 from pal.db import Database
 from pal.db.backup import backup as db_backup
 from pal.db.backup import list_backups, verify_latest
@@ -70,18 +69,18 @@ def cmd_create_user(args) -> int:
 
 def cmd_fetch(args) -> int:
     db = _db()
-    svc = MarketDataService(db)
-    dataset_id, md = svc.fetch_and_store(
-        args.adapter, args.symbol, interval=args.interval,
-        start=args.start, end=args.end,
-        include_float=getattr(args, "float", False),
-        include_premarket=getattr(args, "premarket", False),
-        benchmark=getattr(args, "benchmark", None))
-    print(json.dumps({
-        "dataset_id": dataset_id,
-        "provenance": md.provenance.to_dict(),
-        "quality": md.extras.get("quality", {}),
-    }, indent=2))
+    svc = ResearchService(db)
+    try:
+        out = svc.ingest.ingest_ohlcv(
+            adapter=args.adapter, symbol=args.symbol, interval=args.interval,
+            start=args.start, end=args.end, name=getattr(args, "name", None),
+            include_float=getattr(args, "float", False),
+            include_premarket=getattr(args, "premarket", False),
+            benchmark=getattr(args, "benchmark", None))
+    except Exception as exc:  # recorded in the manifest, surfaced here
+        print(f"fetch failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(out, indent=2))
     return 0
 
 
@@ -326,7 +325,7 @@ def cmd_continuous(args) -> int:
         ds_name, label = spec.split(":", 1)
         contracts.append((ds_name.strip(), label.strip()))
     try:
-        out = svc.data.build_continuous_dataset(
+        out = svc.ingest.build_continuous(
             name=args.name, symbol=args.symbol, contracts=contracts,
             method=args.method, interval=args.interval)
     except ValueError as exc:
@@ -335,6 +334,66 @@ def cmd_continuous(args) -> int:
     print(json.dumps(out, indent=2))
     print("note: back-adjusted levels are synthetic; originals are preserved in "
           "their own datasets and the roll artifact is recorded in provenance.")
+    return 0
+
+
+def cmd_identity(args) -> int:
+    """Security master: build from EDGAR, inspect coverage, resolve a symbol."""
+    svc = ResearchService(_db())
+    if args.build_ticker_map:
+        try:
+            out = svc.ingest.ingest_edgar_ticker_map(as_of=args.as_of)
+        except Exception as exc:
+            print(f"identity build failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps(out, indent=2))
+        return 0
+    if args.edgar_ciks:
+        ciks = [int(c) for c in args.edgar_ciks.split(",") if c.strip()]
+        try:
+            out = svc.ingest.ingest_edgar_ciks(ciks)
+        except Exception as exc:
+            print(f"edgar import failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps(out, indent=2))
+        return 0
+    if args.resolve:
+        res = svc.resolve_symbol(args.resolve, args.as_of)
+        print(json.dumps(res, indent=2) if res else "no binding for that symbol")
+        return 0
+    if args.cik:
+        print(json.dumps({"cik": args.cik,
+                          "symbols": svc.master.symbols_for(args.cik),
+                          "names": svc.master.names_for(args.cik)}, indent=2))
+        return 0
+    print(json.dumps(svc.security_master_stats(), indent=2))
+    return 0
+
+
+def cmd_coverage(args) -> int:
+    """Report what data is loaded and which capabilities the free sources cannot meet."""
+    svc = ResearchService(_db())
+    if args.text:
+        print(svc.data_coverage_text())
+        return 0
+    print(json.dumps(svc.data_coverage(), indent=2))
+    return 0
+
+
+def cmd_ingest_history(args) -> int:
+    """Show the ingestion manifest: what was attempted, succeeded and failed."""
+    svc = ResearchService(_db())
+    print(json.dumps(svc.ingestion_history(limit=args.limit), indent=2))
+    return 0
+
+
+def cmd_intraday_plan(args) -> int:
+    """Show the session grid and free-source coverage for an intraday request."""
+    svc = ResearchService(_db())
+    print(json.dumps(svc.plan_intraday(
+        symbol=args.symbol, asset_class=args.asset_class, interval=args.interval,
+        start=args.start, end=args.end,
+        extended_hours=getattr(args, "premarket", False)), indent=2))
     return 0
 
 
@@ -411,6 +470,7 @@ def build_parser() -> argparse.ArgumentParser:
     f.add_argument("--interval", default="1d")
     f.add_argument("--start", default="2024-01-01")
     f.add_argument("--end", default="2024-06-01")
+    f.add_argument("--name", default=None, help="dataset name (default derived)")
     f.add_argument("--float", action="store_true",
                    help="yfinance only: attach current float")
     f.add_argument("--premarket", action="store_true",
@@ -510,6 +570,42 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("seed", help="load demo datasets").set_defaults(func=cmd_seed)
     sub.add_parser("serve", help="run the dashboard server").set_defaults(func=cmd_serve)
+
+    idp = sub.add_parser("identity",
+                         help="security master: build from EDGAR, inspect, resolve")
+    idp.add_argument("--build-ticker-map", dest="build_ticker_map", action="store_true",
+                     help="populate the security master from EDGAR's current "
+                          "ticker/exchange map (free, no key)")
+    idp.add_argument("--edgar-ciks", dest="edgar_ciks",
+                     help="comma-separated SEC CIKs to import identity+activity from EDGAR")
+    idp.add_argument("--resolve", help="resolve which security traded under a symbol")
+    idp.add_argument("--cik", type=int, help="show the symbol/name history for a CIK")
+    idp.add_argument("--as-of", dest="as_of",
+                     default="2026-01-01",
+                     help="reference date for --build-ticker-map / --resolve")
+    idp.set_defaults(func=cmd_identity)
+
+    cov = sub.add_parser("coverage",
+                         help="report loaded data and unmet capabilities")
+    cov.add_argument("--text", action="store_true", help="human-readable report")
+    cov.set_defaults(func=cmd_coverage)
+
+    ih = sub.add_parser("ingest-history",
+                        help="show the ingestion manifest (attempts, successes, failures)")
+    ih.add_argument("--limit", type=int, default=50)
+    ih.set_defaults(func=cmd_ingest_history)
+
+    ip = sub.add_parser("intraday-plan",
+                        help="plan an intraday request: session grid + free-source cap")
+    ip.add_argument("--symbol", required=True)
+    ip.add_argument("--asset-class", dest="asset_class", default="equity",
+                    choices=["equity", "futures"])
+    ip.add_argument("--interval", default="5m")
+    ip.add_argument("--start", default="2024-01-01")
+    ip.add_argument("--end", default="2024-02-01")
+    ip.add_argument("--premarket", action="store_true",
+                    help="include extended-hours session windows")
+    ip.set_defaults(func=cmd_intraday_plan)
     return p
 
 
