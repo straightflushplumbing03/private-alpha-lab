@@ -76,7 +76,8 @@ def cmd_fetch(args) -> int:
             start=args.start, end=args.end, name=getattr(args, "name", None),
             include_float=getattr(args, "float", False),
             include_premarket=getattr(args, "premarket", False),
-            benchmark=getattr(args, "benchmark", None))
+            benchmark=getattr(args, "benchmark", None),
+            **({"path": args.path} if getattr(args, "path", None) else {}))
     except Exception as exc:  # recorded in the manifest, surfaced here
         print(f"fetch failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
@@ -471,6 +472,8 @@ def build_parser() -> argparse.ArgumentParser:
     f.add_argument("--start", default="2024-01-01")
     f.add_argument("--end", default="2024-06-01")
     f.add_argument("--name", default=None, help="dataset name (default derived)")
+    f.add_argument("--path", default=None,
+                   help="csv adapter only: path to the OHLCV file to ingest")
     f.add_argument("--float", action="store_true",
                    help="yfinance only: attach current float")
     f.add_argument("--premarket", action="store_true",

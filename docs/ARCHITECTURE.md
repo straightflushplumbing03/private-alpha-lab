@@ -14,6 +14,9 @@ pal/
   security/            password hashing, sessions, lockout
 
   data/                market-data adapters + provenance + quality checks
+                       identity: security_master (CIK), ingest (manifest),
+                       coverage (capability report), intraday (session plan),
+                       edgar_universe, continuous (roll-aware futures)
   features/            feature library (registered, testable)
 
   strategies/          strategy spec, built-in library, versioned registry
