@@ -94,7 +94,7 @@ rejection), purge/embargo, sensitivity, block bootstrap and asset-class
 separation. `tests/test_hardening_security.py` adds the security hardening tests.
 `tests/test_futures_regimes.py` adds futures-spec, multiplier, look-ahead and
 regime tests. `tests/test_stats.py` adds statistics-backend tests. Full suite:
-**170 passing**.
+**212 passing**.
 
 ## Second hardening pass (data realism, look-ahead, regimes)
 
@@ -130,8 +130,9 @@ regime tests. `tests/test_stats.py` adds statistics-backend tests. Full suite:
   file raises rather than importing partial data.
 - **CI branch fix.** The default branch became `Main` (capital M) while the
   workflow triggered only on `main`. Branch names are case-sensitive, so
-  post-merge CI was silently skipping the default branch. The workflow now lists
-  both.
+  post-merge CI was silently skipping the default branch. The workflow now
+  triggers on `Main`, and the duplicate `main` was deleted (2026-11-07) so the
+  two can no longer drift.
 
 ## Verification
 

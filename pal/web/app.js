@@ -39,6 +39,33 @@ function flags(list) {
   return (list || []).map(f => `<span class="tag-flag ${flagClass(f)}">${esc(f)}</span>`).join('');
 }
 
+const EVIDENCE_LABEL = {
+  paper_confirmed: 'paper-confirmed',
+  robust_out_of_sample: 'robust OOS',
+  out_of_sample: 'out-of-sample',
+  failed_out_of_sample: 'failed OOS',
+  in_sample_only: 'in-sample only',
+  none: 'no trades',
+};
+function evidenceClass(e) {
+  if (e === 'paper_confirmed' || e === 'robust_out_of_sample') return 'good';
+  if (e === 'failed_out_of_sample') return 'bad';
+  return 'warn';
+}
+function evidenceTag(e) {
+  if (!e) return '<span class="muted">–</span>';
+  return `<span class="tag-flag ${evidenceClass(e)}">${esc(EVIDENCE_LABEL[e] || e)}</span>`;
+}
+function robustClass(v) {
+  if (v === 'robust') return 'good';
+  if (v === 'fragile' || v === 'disqualified') return 'bad';
+  return 'warn';
+}
+function robustTag(v) {
+  if (!v) return '<span class="muted">–</span>';
+  return `<span class="tag-flag ${robustClass(v)}">${esc(v)}</span>`;
+}
+
 function table(headers, rows, opts = {}) {
   const th = headers.map(h => `<th class="${h.num ? 'num' : ''}">${esc(h.label)}</th>`).join('');
   const tr = rows.length
@@ -92,6 +119,11 @@ function renderDatasets(mo) {
     {label: 'Class', key: 'asset_class'},
     {label: 'Interval', key: 'interval'},
     {label: 'Source', key: 'source'},
+    {label: 'Provenance', render: r => {
+      const synthetic = String(r.source || '').toLowerCase().includes('synthetic');
+      return `<span class="tag-flag ${synthetic ? 'warn' : 'good'}">` +
+             `${synthetic ? 'synthetic' : 'real feed'}</span>`;
+    }},
     {label: 'Rows', key: 'row_count', num: true},
     {label: 'Completeness', num: true,
       render: r => pct(r.completeness, 1)},
@@ -118,12 +150,22 @@ function renderDataStatus(ds) {
 
 function renderDiscovery(disc) {
   const rows = Object.entries(disc.by_strategy || {}).map(([k, v]) => ({k, v}));
+  const ev = Object.entries(disc.evidence_levels || {})
+    .map(([k, v]) => `<span class="tag-flag ${evidenceClass(k)}">${esc(EVIDENCE_LABEL[k] || k)}: ${v}</span>`)
+    .join(' ') || '<span class="muted">no experiments</span>';
+  const rob = Object.entries(disc.robustness_verdicts || {})
+    .map(([k, v]) => `<span class="tag-flag ${robustClass(k)}">${esc(k)}: ${v}</span>`)
+    .join(' ') || '<span class="muted">not assessed</span>';
   $('discovery').innerHTML = `
     <div class="grid cols-3" style="margin-bottom:10px">
       <div><div class="kpi sm">${disc.total_experiments}</div><div class="kpi-label">experiments</div></div>
       <div><div class="kpi sm pos">${disc.positive_out_of_sample}</div><div class="kpi-label">positive OOS</div></div>
       <div><div class="kpi sm">${disc.no_trade_experiments}</div><div class="kpi-label">no-trade (retained)</div></div>
     </div>
+    <div class="small muted">Evidence levels</div>
+    <div style="margin:4px 0 8px">${ev}</div>
+    <div class="small muted">Robustness verdicts (adversarial battery)</div>
+    <div style="margin:4px 0 8px">${rob}</div>
     <div class="notice">${esc(disc.note)}</div>` +
     table([{label: 'Strategy', key: 'k'}, {label: 'Experiments', key: 'v', num: true}],
           rows, {empty: 'No experiments recorded yet.'});
@@ -152,11 +194,12 @@ function renderExperiments(exps) {
   $('experiments').innerHTML = table([
     {label: 'Run', render: r => `<span class="mono small">${esc(r.run_id)}</span>`},
     {label: 'Strategy', key: 'strategy_key'},
-    {label: 'Ver', key: 'strategy_version', num: true},
     {label: 'Status', render: r => {
       const c = r.status === 'completed' ? '' : 'warn';
       return `<span class="tag-flag ${c}">${esc(r.status)}</span>`;
     }},
+    {label: 'Evidence', render: r => evidenceTag(r.evidence)},
+    {label: 'Robustness', render: r => robustTag(r.robustness)},
     {label: 'Trades', key: 'trades', num: true},
     {label: 'OOS trades', key: 'oos_trades', num: true},
     {label: 'Expectancy', num: true, render: r => num(r.expectancy, 4)},
@@ -171,6 +214,8 @@ function renderRanking(ranked) {
   $('ranking').innerHTML = table([
     {label: 'Score', key: 'score', num: true},
     {label: 'Strategy', key: 'strategy_key'},
+    {label: 'Evidence', render: r => evidenceTag(r.evidence)},
+    {label: 'Robustness', render: r => robustTag(r.robustness_verdict)},
     {label: 'Flags', render: r => flags(r.flags)},
   ], ranked, {empty: 'No experiments to rank yet.'});
 }
@@ -192,6 +237,8 @@ function renderValidated(val) {
 
 function renderPaper(paper) {
   const s = paper.summary;
+  const fwd = paper.forward_observations || {};
+  const fwdRuns = (fwd.observations || []).slice(0, 10);
   $('paper').innerHTML = `
     <div class="grid cols-4" style="margin-bottom:10px">
       <div><div class="kpi sm">${s.runs}</div><div class="kpi-label">simulated runs</div></div>
@@ -199,14 +246,24 @@ function renderPaper(paper) {
       <div><div class="kpi sm">${money(s.total_current_equity)}</div><div class="kpi-label">current equity</div></div>
       <div><div class="kpi sm ${s.total_return_pct > 0 ? 'pos' : s.total_return_pct < 0 ? 'neg' : ''}">
         ${num(s.total_return_pct, 2)}%</div><div class="kpi-label">simulated return</div></div>
-    </div>` +
+    </div>
+    <div class="notice">${esc(paper.mode_note)}</div>` +
     table([
       {label: 'Run', render: r => `<span class="mono small">${esc(r.run_id)}</span>`},
       {label: 'Strategy', key: 'strategy_key'},
       {label: 'Start equity', num: true, render: r => money(r.starting_equity)},
       {label: 'Last equity', num: true, render: r => money(r.last_equity)},
       {label: 'Started', key: 'started_at'},
-    ], paper.recent_runs, {empty: 'No paper runs yet.'});
+    ], paper.recent_runs, {empty: 'No paper runs yet.'}) +
+    `<h3>Forward paper observations</h3>` +
+    table([
+      {label: 'Strategy', key: 'strategy_key'},
+      {label: 'Symbol', key: 'symbol'},
+      {label: 'Signals', key: 'signals', num: true},
+      {label: 'MAE', num: true, render: r => num(r.mean_mae_pct, 4)},
+      {label: 'MFE', num: true, render: r => num(r.mean_mfe_pct, 4)},
+      {label: 'Missed fills', key: 'missed_fills', num: true},
+    ], fwdRuns, {empty: 'No forward observations recorded yet.'});
 }
 
 function fillDatasetSelects(mo) {

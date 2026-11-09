@@ -61,7 +61,7 @@ python -m pal.cli serve
 Run the tests:
 
 ```bash
-python -m pytest tests/ -q          # 87 tests
+python -m pytest tests/ -q          # 212 tests
 python scripts/smoke_test.py        # end-to-end sanity check
 ```
 
@@ -88,6 +88,7 @@ python -m pal.cli futures --root MNQ --start 2024-01-01 --end 2024-12-31  # cont
 python -m pal.cli lookahead --dataset N      # audit features for look-ahead leakage
 python -m pal.cli universe --csv file.csv    # load point-in-time universe membership
 python -m pal.cli universe --as-of 2024-06-01  # who is a member on a date
+python -m pal.cli continuous --name MNQ_cont --contract 1:MNQH24 --contract 2:MNQM24  # roll-adjusted series
 python -m pal.cli backup --keep 10           # snapshot + integrity verification
 python -m pal.cli verify                     # platform readiness report
 python -m pal.cli seed                       # load demo datasets

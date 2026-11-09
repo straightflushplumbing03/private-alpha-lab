@@ -21,15 +21,59 @@ import math
 from dataclasses import dataclass, field
 
 DEFAULT_WEIGHTS = {
-    "expectancy": 0.22,
-    "profit_factor": 0.12,
-    "drawdown": 0.12,
-    "sample_size": 0.10,
-    "confidence": 0.16,
-    "oos_consistency": 0.20,
+    "expectancy": 0.20,
+    "profit_factor": 0.11,
+    "drawdown": 0.11,
+    "sample_size": 0.09,
+    "confidence": 0.15,
+    "oos_consistency": 0.18,
     "paper": 0.04,
     "feasibility": 0.04,
+    "robustness": 0.08,
 }
+
+# Evidence levels, strongest to weakest. A strategy is only as strong as the
+# weakest thing it has actually survived; nothing is inferred.
+EVIDENCE_LEVELS = (
+    "paper_confirmed",       # survived robustness AND has forward paper evidence
+    "robust_out_of_sample",  # survived the adversarial robustness battery + OOS
+    "out_of_sample",         # positive out of sample, but not robustness-tested
+    "failed_out_of_sample",  # tested out of sample and it did not hold up
+    "in_sample_only",        # produced trades, but no usable out-of-sample result
+    "none",                  # no trades at all
+)
+
+_ROBUSTNESS_SCORE = {
+    "robust": 1.0,
+    "moderate": 0.6,
+    "fragile": 0.25,
+    "disqualified": 0.0,
+    "unavailable": 0.5,
+}
+
+
+def evidence_level(exp: dict, *, paper_return_pct: float | None = None) -> str:
+    """Classify how much real evidence supports this experiment.
+
+    The level is the strongest claim the stored records actually justify.
+    A result is never promoted on the basis of an in-sample number alone.
+    """
+    m = exp.get("metrics") or {}
+    oos = exp.get("oos_metrics") or {}
+    trades = m.get("trades", 0) or 0
+    oos_trades = oos.get("trades", 0) or 0
+    oos_exp = oos.get("expectancy", 0.0) or 0.0
+    verdict = ((exp.get("validation") or {}).get("robustness") or {}).get("verdict")
+
+    if trades == 0:
+        return "none"
+    if oos_trades == 0:
+        return "in_sample_only"
+    if oos_exp <= 0:
+        return "failed_out_of_sample"
+    if verdict == "robust":
+        return "paper_confirmed" if paper_return_pct is not None else "robust_out_of_sample"
+    return "out_of_sample"
 
 
 @dataclass
@@ -42,6 +86,8 @@ class RankedStrategy:
     flags: list[str] = field(default_factory=list)
     metrics: dict = field(default_factory=dict)
     oos: dict = field(default_factory=dict)
+    evidence: str = "none"
+    robustness_verdict: str | None = None
 
     def to_dict(self) -> dict:
         return self.__dict__.copy()
@@ -94,9 +140,14 @@ def score_experiment(exp: dict, *, weights: dict | None = None,
         comp["paper"] = _scale(paper_return_pct, -0.05, 0.15)
     cost = m.get("extra", {}).get("cost_drag")
     comp["feasibility"] = 1.0 - _clamp01(cost) if cost is not None else 0.7
+    robust = (exp.get("validation") or {}).get("robustness") or {}
+    verdict = robust.get("verdict")
+    comp["robustness"] = _ROBUSTNESS_SCORE.get(verdict, 0.5)
 
     score = sum(weights.get(k, 0.0) * comp.get(k, 0.0) for k in weights) * 100.0
     score = round(score, 2)
+
+    level = evidence_level(exp, paper_return_pct=paper_return_pct)
 
     flags = []
     if trades < 30:
@@ -111,6 +162,8 @@ def score_experiment(exp: dict, *, weights: dict | None = None,
         flags.append("high_drawdown")
     if pf < 1.0 and trades > 0:
         flags.append("unprofitable_after_costs")
+    if verdict in ("fragile", "disqualified"):
+        flags.append(f"robustness_{verdict}")
     regime = (exp.get("validation") or {}).get("regime") or {}
     share = regime.get("max_regime_share")
     if share is not None and regime.get("labelled_trades", 0) >= 20 and share > 0.8:
@@ -123,6 +176,7 @@ def score_experiment(exp: dict, *, weights: dict | None = None,
         strategy_version=exp.get("strategy_version", 0),
         score=score, components={k: round(v, 4) for k, v in comp.items()},
         flags=flags, metrics=m, oos=oos,
+        evidence=level, robustness_verdict=verdict,
     )
 
 
@@ -143,4 +197,6 @@ def validated(ranked: list[RankedStrategy]) -> list[RankedStrategy]:
     """Strategies with out-of-sample support and no disqualifying flag."""
     disqualifying = {"fails_out_of_sample", "unprofitable_after_costs",
                      "insufficient_sample", "thin_oos"}
-    return [r for r in ranked if not (set(r.flags) & disqualifying)]
+    weak_evidence = {"none", "in_sample_only", "failed_out_of_sample"}
+    return [r for r in ranked
+            if not (set(r.flags) & disqualifying) and r.evidence not in weak_evidence]

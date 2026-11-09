@@ -20,7 +20,7 @@ from pal.db import Database
 from pal.experiments.store import ExperimentStore
 from pal.paper.forward import ForwardObserver
 from pal.paper.simulator import PaperTrader, portfolio_exposure
-from pal.ranking import rank_experiments, validated
+from pal.ranking import evidence_level, rank_experiments, validated
 
 UNIVERSES = {
     "equities_smallcap": {
@@ -77,6 +77,14 @@ class DashboardService:
         exp = self.experiments.list(limit=1000)
         positive_is = sum(1 for e in exp if (e.get("metrics") or {}).get("expectancy", 0) > 0)
         positive_oos = sum(1 for e in exp if (e.get("oos_metrics") or {}).get("expectancy", 0) > 0)
+        evidence: dict[str, int] = {}
+        robustness: dict[str, int] = {}
+        for e in exp:
+            lvl = evidence_level(e)
+            evidence[lvl] = evidence.get(lvl, 0) + 1
+            verdict = ((e.get("validation") or {}).get("robustness") or {}).get("verdict")
+            if verdict:
+                robustness[verdict] = robustness.get(verdict, 0) + 1
         return {
             "total_experiments": total,
             "by_status": by_status,
@@ -85,9 +93,13 @@ class DashboardService:
             "no_trade_experiments": no_trades,
             "positive_in_sample": positive_is,
             "positive_out_of_sample": positive_oos,
+            "evidence_levels": evidence,
+            "robustness_verdicts": robustness,
             "note": (
                 "Failed and no-trade experiments are retained. A positive "
-                "in-sample count is not evidence of an edge."
+                "in-sample count is not evidence of an edge; only the "
+                "'robust_out_of_sample' and 'paper_confirmed' evidence levels "
+                "represent a surviving result."
             ),
         }
 
@@ -105,6 +117,9 @@ class DashboardService:
                 "oos_trades": oos.get("trades", 0),
                 "expectancy": round(m.get("expectancy", 0.0), 4),
                 "oos_expectancy": round(oos.get("expectancy", 0.0), 4),
+                "evidence": evidence_level(e),
+                "robustness": ((e.get("validation") or {}).get("robustness")
+                               or {}).get("verdict"),
                 "created_at": e["created_at"],
             })
         return out
@@ -180,6 +195,7 @@ class DashboardService:
             "datasets": self.data.list_datasets()[:50],
             "provider_budget": self.budget.usage_report(),
             "universe_note": self.universe.coverage_note(),
+            "universe_coverage": self.universe.coverage_stats(),
         }
 
     def full_snapshot(self) -> dict:

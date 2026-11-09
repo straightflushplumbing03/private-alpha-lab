@@ -177,6 +177,12 @@ class YfinanceAdapter:
             "\n".join(frame["ts"].astype(str) + frame["close"].astype(str))
             .encode()).hexdigest()
 
+        if asset_class == "futures":
+            corp_action = ("unadjusted_continuous: Yahoo front-month series, "
+                           "contract rolls NOT stitched or adjusted")
+        else:
+            corp_action = "Yahoo-adjusted prices as returned (not verified)"
+
         prov = Provenance(
             source="yfinance",
             symbol=symbol.upper(),
@@ -197,7 +203,7 @@ class YfinanceAdapter:
             license=_LICENSE,
             limitations=" ".join(limitations),
             warnings="; ".join(rep.warnings),
-            corporate_action="Yahoo-adjusted prices as returned (not verified)",
+            corporate_action=corp_action,
             normalized_hash=normalized_hash,
             version="yfinance-1",
         )
