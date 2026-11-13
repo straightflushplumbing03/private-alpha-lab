@@ -140,9 +140,9 @@ missing data or credentials.
 
 ## 12. Repository and process hygiene
 
-- **[NI]** **PR #5 is unmerged.** Phase 2 data-foundation work (security master,
-  ingestion manifest, coverage report, intraday planner, `fetch --path`,
-  dashboard surfacing) sits on `pal/phase2-data-foundation` (`bcb7219`), CI green.
+- **[CV]** **PR #5 merged** on 2026-11-13 (`Main` → `2fe92be4`). Phase 2
+  data-foundation work (security master, ingestion manifest, coverage report,
+  intraday planner, `fetch --path`, dashboard surfacing) is now on `Main`.
 - **[NI]** Two audit-doc reference gaps: no `test_edgar_live.py` (see §1).
 - **[CV]** No secrets committed; `.gitignore` correct; working tree clean.
 
@@ -152,8 +152,8 @@ missing data or credentials.
 
 **Fix before anything else (cheap, high value):**
 
-1. **Merge PR #5** — it is done, tested, and CI-green; it is the foundation the
-   next phase builds on.
+1. **~~Merge PR #5~~ DONE** — merged 2026-11-13. The next land-the-work item is
+   **merge PR #6** (this audit: four docs + two fixes + two regression tests).
 2. **Add the missing `test_edgar_live.py`** or delete the dangling reference.
 
 **Highest-value build work (see `NEXT_PHASE_ROADMAP.md`):**

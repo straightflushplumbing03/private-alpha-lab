@@ -19,12 +19,11 @@ command, not a promise), and its blockers.
 **Goal:** land the already-built Phase 2 foundation and remove two small
 correctness gaps.
 
-1. **Merge PR #5** (`pal/phase2-data-foundation`, CI green, mergeable).
-   - Acceptance: `Main` contains `bcb7219`; CI run on `Main` is green.
-   - Owner action: review and merge (agents do not merge).
-2. **Merge the audit fixes** (this audit's branch): the `validated()`
-   robustness-disqualification fix and the robustness-holdout-isolation fix, with
-   their two regression tests.
+1. **~~Merge PR #5~~ DONE** — merged by the owner on 2026-11-13
+   (`Main` → `2fe92be4`). No action needed.
+2. **Merge PR #6** (this audit's branch): the four audit docs, the
+   `validated()` robustness-disqualification fix, and the robustness
+   holdout-isolation fix, with their two regression tests.
    - Acceptance: `pytest tests/ -q` → **240 passed**; both new tests fail on
      pre-fix code (already demonstrated).
 3. **Fix the dangling test reference**: add `tests/test_edgar_live.py` (marked

@@ -25,10 +25,10 @@ it. Anything not proven is labelled as such. No strategy is claimed profitable.
 
 | Branch | Head | State |
 |--------|------|-------|
-| `Main` | `0d3eb76` | default; merge of PR #4 |
+| `Main` | `2fe92be4` | default; now the merge of PR #5 (was `0d3eb76` at audit start) |
 | `pal/hardening-2` | `5e96ca38` | merged (PR #3) |
 | `pal/phase2-research` | `d8351287` | merged (PR #4) |
-| `pal/phase2-data-foundation` | `bcb7219` | **open, unmerged (PR #5)** |
+| `pal/phase2-data-foundation` | `bcb7219` | **merged during this audit (PR #5)** |
 
 The earlier duplicate `main` branch was **deleted** on 2026-11-07; `git fetch
 --prune` shows `- [deleted] (none) -> origin/main`. `Main` is the single
@@ -42,12 +42,12 @@ long-lived branch and the CI workflow triggers on it by that exact name.
 | 2 | merged | `main` → `pal/initial-platform` | Main |
 | 3 | merged | `pal/hardening-2` → `Main` | Hardening pass 3: exact statistics, point-in-time universe loading, CI |
 | 4 | merged | `pal/phase2-research` → `Main` | Phase 3: data integrity + adversarial robustness |
-| **5** | **OPEN** | `pal/phase2-data-foundation` → `Main` | Phase 2: data foundation for genuine historical research |
+| **5** | **merged** | `pal/phase2-data-foundation` → `Main` | Phase 2: data foundation for genuine historical research |
 
-**PR #5 is not merged.** It is open, not a draft, `mergeable: true`, 18 files,
-+1623/−18. Its branch (`bcb7219`) is 2 commits ahead of `Main` and is not an
-ancestor of `Main`. Its CI run `42639797851` (commit `bcb7219`) concluded
-**success**. Merging it is an owner decision (see §7 for why it should merge).
+**PR #5 was merged by the owner during this audit** at 2026-11-13T15:07:21Z; `Main`
+is now `2fe92be4` ("Merge pull request #5"). It was verified before merge as open,
+not a draft, `mergeable: true`, 18 files, +1623/−18, with CI run `42639797851`
+(commit `bcb7219`) green. This audit's own work is **PR #6**, based on `Main`.
 
 ### CI (GitHub Actions)
 
@@ -55,6 +55,7 @@ Single workflow `.github/workflows/verify.yml` (job `test`), 16 runs total:
 
 | Run | Branch | SHA | Result |
 |-----|--------|-----|--------|
+| 43453185979 | `pal/audit-2026-11-13` | `c779a4f` | success |
 | 42639797851 | `pal/phase2-data-foundation` | `bcb7219` | success |
 | 42631812229 | `Main` | `0d3eb76` | success |
 | 42626924712 | `pal/phase2-research` | `d8351287` | success |
@@ -62,14 +63,16 @@ Single workflow `.github/workflows/verify.yml` (job `test`), 16 runs total:
 | 42420298484 | `Main` | `f8ac0b3` | success |
 | 42337602487 | `pal/platform` | `3528759` | **failure** (earliest run, since fixed) |
 
-All runs from 2026-11-07T03:41 onward are green. The workflow runs the test
-suite, the safety-invariant suite, `verify_platform.py`, and a CLI smoke test;
-a live-yfinance step is `continue-on-error` so it never gates the build.
+All runs from 2026-11-07T03:41 onward are green, including this audit's own run
+`43453185979` on `pal/audit-2026-11-13`. The workflow runs the test suite, the
+safety-invariant suite, `verify_platform.py`, and a CLI smoke test; a
+live-yfinance step is `continue-on-error` so it never gates the build.
 
 ### Uncommitted changes
 
-The working tree is **clean** on `pal/phase2-data-foundation`. Nothing is
-staged, nothing modified, before this audit's own edits.
+The working tree was **clean** on `pal/phase2-data-foundation` at audit start.
+Nothing was staged or modified before this audit's own edits, which are now
+committed on `pal/audit-2026-11-13` (PR #6).
 
 ---
 
