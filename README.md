@@ -61,7 +61,7 @@ python -m pal.cli serve
 Run the tests:
 
 ```bash
-python -m pytest tests/ -q          # 238 tests
+python -m pytest tests/ -q          # 240 tests
 python scripts/smoke_test.py        # end-to-end sanity check
 python scripts/verify_platform.py   # safety invariants + HTTP headers
 ```
@@ -133,6 +133,10 @@ the right time.
 - [`docs/HARDENING.md`](docs/HARDENING.md) — hardening pass: what changed, what is verified, what is not
 - [`docs/CAPABILITY_MAP.md`](docs/CAPABILITY_MAP.md) — every requested capability mapped to code and evidence
 - [`docs/STATUS.md`](docs/STATUS.md) — completed work and remaining blockers
+- [`docs/CURRENT_STATUS.md`](docs/CURRENT_STATUS.md) — 2026-11-13 audit: verified GitHub, application and data state
+- [`docs/REMAINING_WORK.md`](docs/REMAINING_WORK.md) — every unfinished feature, classified
+- [`docs/DATA_REQUIREMENTS.md`](docs/DATA_REQUIREMENTS.md) — per-capability data needs, gaps and cheapest sources
+- [`docs/NEXT_PHASE_ROADMAP.md`](docs/NEXT_PHASE_ROADMAP.md) — the next development milestone, in priority order
 
 ## Configuration
 

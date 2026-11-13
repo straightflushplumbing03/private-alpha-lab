@@ -70,8 +70,10 @@ def run_perturbations(frame: pd.DataFrame, spec: StrategySpec, cost: CostModel, 
     """Re-run ``spec`` under perturbed execution/data assumptions.
 
     Returns a dict of scenario name -> metric summary, plus the base summary.
-    Only the *whole* frame is used: this is a robustness probe, not a validation
-    split, so it never touches the locked holdout.
+    This is a robustness probe, not a validation split: it uses exactly the
+    frame it is given. The caller must pass a frame that excludes the locked
+    holdout (``pal.discovery.engine`` passes the pre-holdout prefix) so the
+    holdout is never consumed here.
     """
     feats = compute_features(frame, spec.required_features)
 
