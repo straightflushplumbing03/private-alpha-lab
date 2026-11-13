@@ -159,3 +159,41 @@ def test_run_experiment_records_robustness(db):
         "robust", "moderate", "fragile", "disqualified", "unavailable")
     stored = engine.store.get(res["run_id"])
     assert stored is not None
+
+
+def test_robustness_probe_never_consumes_the_locked_holdout(db):
+    """The robustness battery must not touch the locked holdout.
+
+    We assert this by observation, not by intent: running the experiment over
+    the full frame must give the same robustness verdict as running it over a
+    frame whose holdout rows are replaced with garbage. If the probe read the
+    holdout, corrupting those rows would change the verdict.
+    """
+    from pal.backtest.validation import chronological_split
+    from pal.discovery.engine import DiscoveryEngine
+
+    frame = _trending_frame(600, seed=3)
+    spec = _spec()
+    split = chronological_split(len(frame))
+    engine = DiscoveryEngine(db)
+
+    res_clean = engine.run_experiment(
+        spec=spec, frame=frame, dataset_id=None, cost=EQUITY_DEFAULT,
+        symbol="TEST", asset_class="equity", split=split, walk_forward=True,
+        n_trials=1, starting_equity=100_000.0, sensitivity=False)
+
+    corrupted = frame.copy()
+    ho_start, ho_end = split.holdout
+    for col in ("open", "high", "low", "close"):
+        corrupted.loc[ho_start:ho_end - 1, col] = 1e6
+    corrupted.loc[ho_start:ho_end - 1, "volume"] = 1.0
+
+    res_corrupt = engine.run_experiment(
+        spec=spec, frame=corrupted, dataset_id=None, cost=EQUITY_DEFAULT,
+        symbol="TEST", asset_class="equity", split=split, walk_forward=True,
+        n_trials=1, starting_equity=100_000.0, sensitivity=False)
+
+    assert (res_clean["robustness"]["base_trades"]
+            == res_corrupt["robustness"]["base_trades"])
+    assert (res_clean["robustness"]["verdict"]
+            == res_corrupt["robustness"]["verdict"])

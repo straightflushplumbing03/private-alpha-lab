@@ -194,9 +194,16 @@ def rank_experiments(experiments: list[dict], *, weights: dict | None = None,
 
 
 def validated(ranked: list[RankedStrategy]) -> list[RankedStrategy]:
-    """Strategies with out-of-sample support and no disqualifying flag."""
+    """Strategies with out-of-sample support and no disqualifying flag.
+
+    A ``robustness_disqualified`` verdict means the adversarial battery could
+    not reproduce the edge (e.g. it is not profitable under the base
+    configuration). That is a disqualifying flag: such a strategy must never be
+    reported as validated, however good its out-of-sample point estimate is.
+    """
     disqualifying = {"fails_out_of_sample", "unprofitable_after_costs",
-                     "insufficient_sample", "thin_oos"}
+                     "insufficient_sample", "thin_oos",
+                     "robustness_disqualified"}
     weak_evidence = {"none", "in_sample_only", "failed_out_of_sample"}
     return [r for r in ranked
             if not (set(r.flags) & disqualifying) and r.evidence not in weak_evidence]

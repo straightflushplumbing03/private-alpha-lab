@@ -8,7 +8,7 @@ market data or a live provider — so no claim is made that it works end to end 
 real data.
 
 Repository: `github.com/straightflushplumbing03/private-alpha-lab` (private).
-Test suite: **238 passing**. CI: green on `Main`.
+Test suite: **240 passing**. CI: green on `Main`.
 
 ## Phase 2 — data foundation
 
@@ -156,7 +156,7 @@ Test suite: **238 passing**. CI: green on `Main`.
 ## How to reproduce the evidence
 
 ```bash
-python -m pytest tests/ -q                 # 238 passing
+python -m pytest tests/ -q                 # 240 passing
 python scripts/verify_platform.py          # hard invariants; exits non-zero on breach
 python scripts/smoke_test.py               # end-to-end sanity check
 python -m pal.cli verify                   # readiness report

@@ -274,11 +274,14 @@ class DiscoveryEngine:
 
         # Adversarial robustness: re-run the whole strategy under pessimistic
         # execution and data assumptions (worse costs, latency, missing bars,
-        # outlier removal). Never touches the locked holdout.
+        # outlier removal). Restricted to the pre-holdout prefix so the locked
+        # holdout is never touched by robustness (see validation.py).
         robust = {}
         if robustness:
+            probe_frame = frame.iloc[:split.holdout[0]] if split.holdout else frame
             try:
-                probe = run_perturbations(frame, spec, cost, symbol=symbol,
+                probe = run_perturbations(probe_frame.reset_index(drop=True),
+                                          spec, cost, symbol=symbol,
                                           starting_equity=starting_equity,
                                           multiplier=mult)
                 robust = classify_robustness(probe)

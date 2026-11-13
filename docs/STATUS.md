@@ -24,7 +24,7 @@ and tested from what is built but not proven, and from what is blocked.
    multiple-testing safeguards.
 6. **Paper-trading architecture** — historical replay and forward observation,
    separated and labelled; no live order routing.
-7. **Automated tests** — **238 passing** locally and in CI
+7. **Automated tests** — **240 passing** locally and in CI
    (`.github/workflows/verify.yml`). The workflow runs on pull requests and on
    pushes to the default branch `Main`.
 8. **Setup and deployment instructions** — `docs/DEPLOYMENT.md`, `README.md`.

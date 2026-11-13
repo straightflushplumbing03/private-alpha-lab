@@ -141,6 +141,21 @@ def test_ranking_flags_fragile_robustness():
     assert "robustness_fragile" in r.flags
 
 
+def test_ranking_does_not_validate_a_robustness_disqualified_strategy():
+    """A strategy the adversarial battery disqualified must never be reported as
+    validated, however good its out-of-sample point estimate looks."""
+    exp = {"run_id": "r", "strategy_key": "s", "strategy_version": 1,
+           "metrics": {"trades": 100, "expectancy": 5.0, "avg_return_pct": 0.005,
+                       "profit_factor": 1.5, "max_drawdown_pct": 0.1, "extra": {}},
+           "oos_metrics": {"trades": 40, "expectancy": 4.0},
+           "deflated": {"dsr": 0.8, "bonferroni_p": 0.01,
+                        "oos_consistency": {"fraction_positive_oos": 0.7}},
+           "validation": {"robustness": {"verdict": "disqualified"}}}
+    r = score_experiment(exp)
+    assert "robustness_disqualified" in r.flags
+    assert r not in validated([r])
+
+
 def test_ranking_orders_by_score_descending(db, futures_frame):
     dataset_id, frame = futures_frame
     svc = ResearchService(db)
