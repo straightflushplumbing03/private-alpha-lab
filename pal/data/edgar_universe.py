@@ -40,6 +40,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 _TICKER_MAP_URL = "https://www.sec.gov/files/company_tickers.json"
+_TICKER_EXCHANGE_URL = "https://www.sec.gov/files/company_tickers_exchange.json"
 _SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
 _FULL_INDEX_URL = "https://www.sec.gov/Archives/edgar/full-index/{year}/QTR{q}/company.idx"
 
@@ -175,6 +176,29 @@ class EdgarUniverseSource:
                               "company_tickers.json" if use_cache else None)
         return list(data.values())
 
+    def ticker_exchange_map(self, *, use_cache: bool = True) -> list[dict]:
+        """Current ticker -> CIK -> exchange, as a list of dicts.
+
+        EDGAR publishes this as a columnar ``{"fields": [...], "data": [[...]]}``
+        document. This is a *current* snapshot only: it is a defensible source
+        for "which company owns this ticker today", not for historical
+        membership. The security master records the snapshot date so the
+        limitation is explicit.
+        """
+        data = self._get_json(
+            _TICKER_EXCHANGE_URL,
+            "company_tickers_exchange.json" if use_cache else None)
+        fields = data.get("fields") or ["cik", "name", "ticker", "exchange"]
+        out = []
+        for row in data.get("data") or []:
+            rec = dict(zip(fields, row))
+            if rec.get("ticker") and rec.get("cik"):
+                out.append({"cik": int(rec["cik"]),
+                            "name": rec.get("name"),
+                            "ticker": str(rec["ticker"]).upper(),
+                            "exchange": rec.get("exchange")})
+        return out
+
     def submissions(self, cik: int, *, use_cache: bool = True) -> dict:
         return self._get_json(
             _SUBMISSIONS_URL.format(cik=cik),
@@ -251,6 +275,36 @@ class EdgarUniverseSource:
                 "It provides identity and filing activity, NOT prices: this "
                 "platform does not fabricate OHLCV for names without a price "
                 "source."),
+        }
+
+    def load_ticker_map_into(self, master, *, as_of: str,
+                             use_cache: bool = True) -> dict:
+        """Populate the security master from EDGAR's current ticker/exchange map.
+
+        Every CIK in the map is written as an active security with its ticker
+        bound from ``as_of`` forward. This is a *current* snapshot: it is the
+        honest way to establish identity for names listed today, and it makes
+        the boundary explicit (nothing is back-dated before ``as_of``). The
+        inactive/delisted population is added separately from the filing
+        submissions, which carry the dates.
+        """
+        rows = self.ticker_exchange_map(use_cache=use_cache)
+        written = 0
+        for r in rows:
+            master.record_entity(
+                cik=r["cik"], entity_name=r.get("name"),
+                exchange=r.get("exchange"), security_type="equity",
+                ticker=r["ticker"], effective_from=as_of,
+                effective_to=None, source="sec_edgar_ticker_map")
+            written += 1
+        return {
+            "source": "sec_edgar_ticker_map",
+            "as_of": as_of,
+            "securities_written": written,
+            "license": _LICENSE,
+            "note": ("Current ticker->CIK->exchange snapshot. Establishes identity "
+                     "for currently listed names only; delisted/inactive securities "
+                     "come from filing submissions, which carry effective dates."),
         }
 
     def quarter_index(self, year: int, quarter: int, *,

@@ -104,6 +104,52 @@ drop out of a historical universe. With no membership loaded, the platform state
 plainly that the universe is the set of symbols with data and is therefore
 survivorship-biased.
 
+## Security master (identity)
+
+`pal/data/security_master.py` stores a stable identity per security, anchored on
+the SEC **CIK**, with a dated ticker history and legal-name history. This fixes a
+silent correctness bug in ticker-keyed research: a ticker is a label, not an
+identity, and it can be renamed (`FB`→`META`) or reused by an unrelated company.
+
+- `identity --build-ticker-map --as-of D` seeds the master from EDGAR's current
+  ticker→CIK→exchange map (verified live: 10,419 symbols / 8,009 CIKs).
+- `identity --edgar-ciks A,B` imports identity + filing activity for specific
+  CIKs, including **delisted** filers (verified: Bed Bath & Beyond, Twitter),
+  and mirrors them into both the universe and the master.
+- `identity --resolve SYM --as-of D` returns the company that held the symbol on
+  that date. If the date falls outside every known binding window the result is
+  flagged `in_window: false` rather than guessed.
+
+**Honest limitation:** EDGAR's submissions record keeps only a filer's *current*
+tickers. A delisted company therefore yields its identity and name history but no
+historical ticker symbol, so `resolve` cannot bind a delisted symbol. Closing that
+needs a paid feed (see `docs/DATA_PROVIDERS.md`).
+
+## Ingestion manifest and coverage
+
+Every write of external data goes through `pal/data/ingest.py`, which records an
+append-only row in `ingestion_runs` for **every attempt** — success or failure.
+A failed fetch is stored with its error and re-raised, so "the source had
+nothing" is never mistaken for real data, and a gap is visible as a failed run.
+
+```bash
+python -m pal.cli coverage --text      # loaded coverage + unmet capabilities
+python -m pal.cli ingest-history       # every attempt, successes and failures
+python -m pal.cli intraday-plan --symbol AAPL --interval 1m --start 2020-01-01 --end 2024-01-01
+```
+
+`intraday-plan` builds the real session grid (equities regular/extended, CME for
+futures) and reports the free source's rolling cap, returning the **earliest
+satisfiable date** rather than silently truncating a request.
+
+## Corporate actions
+
+`pal/data/continuous.py` records roll adjustments for spliced futures series, and
+the `corporate_actions` table stores split/dividend events when a source
+supplies them. Free sources do **not** supply an audited corporate-action
+history, so adjusted prices from `yfinance` are recorded as *not verified*; the
+platform does not claim an adjustment it cannot reconcile.
+
 ## Licensing
 
 - `synthetic` — no market-data license applies; it is generated.

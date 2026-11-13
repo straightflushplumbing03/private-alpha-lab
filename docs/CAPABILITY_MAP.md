@@ -8,7 +8,19 @@ market data or a live provider — so no claim is made that it works end to end 
 real data.
 
 Repository: `github.com/straightflushplumbing03/private-alpha-lab` (private).
-Test suite: **212 passing**. CI: green on `pal/platform`.
+Test suite: **238 passing**. CI: green on `Main`.
+
+## Phase 2 — data foundation
+
+| # | Module | Code | Evidence | Status |
+|---|---|---|---|---|
+| 1 | Security master (CIK identity, ticker/name history) | `pal/data/security_master.py` | `tests/test_data_foundation.py`; live EDGAR ticker map wrote 10,419 symbols / 8,009 CIKs | Verified |
+| 2 | EDGAR identity + delisting-aware ingestion | `pal/data/edgar_universe.py`, `pal/data/ingest.py` | `tests/test_data_foundation.py`; live on Bed Bath & Beyond and Twitter | Verified |
+| 3 | Ingestion manifest (success and failure) | `pal/data/ingest.py`, `pal/cli.py ingest-history` | `tests/test_data_foundation.py` | Verified |
+| 4 | Coverage + capability report | `pal/data/coverage.py`, `pal/cli.py coverage` | `tests/test_data_foundation.py` | Verified |
+| 5 | Intraday ingestion plan (session grid + free cap) | `pal/data/intraday.py`, `pal/cli.py intraday-plan` | `tests/test_intraday.py` | Verified |
+| 6 | Provider research (free vs paid, gaps) | `docs/DATA_PROVIDERS.md` | live endpoint probes recorded 2026-11-07 | Verified |
+| 7 | Continuous futures splice (roll-aware) | `pal/data/continuous.py`, `pal/cli.py continuous` | `tests/test_continuous.py`; live 2-contract splice (1 roll, 80 rows) | Verified |
 
 ## Phase 3 — data integrity & robustness modules
 
@@ -144,7 +156,10 @@ Test suite: **212 passing**. CI: green on `pal/platform`.
 ## How to reproduce the evidence
 
 ```bash
-python -m pytest tests/ -q                 # 212 passing
+python -m pytest tests/ -q                 # 238 passing
 python scripts/verify_platform.py          # hard invariants; exits non-zero on breach
+python scripts/smoke_test.py               # end-to-end sanity check
 python -m pal.cli verify                   # readiness report
+python -m pal.cli coverage --text          # loaded data + unmet capabilities
+python -m pal.cli ingest-history           # every ingestion attempt, incl. failures
 ```

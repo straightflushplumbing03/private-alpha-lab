@@ -61,8 +61,9 @@ python -m pal.cli serve
 Run the tests:
 
 ```bash
-python -m pytest tests/ -q          # 212 tests
+python -m pytest tests/ -q          # 238 tests
 python scripts/smoke_test.py        # end-to-end sanity check
+python scripts/verify_platform.py   # safety invariants + HTTP headers
 ```
 
 ---
@@ -89,6 +90,12 @@ python -m pal.cli lookahead --dataset N      # audit features for look-ahead lea
 python -m pal.cli universe --csv file.csv    # load point-in-time universe membership
 python -m pal.cli universe --as-of 2024-06-01  # who is a member on a date
 python -m pal.cli continuous --name MNQ_cont --contract 1:MNQH24 --contract 2:MNQM24  # roll-adjusted series
+python -m pal.cli identity --build-ticker-map --as-of 2026-01-01  # security master from EDGAR
+python -m pal.cli identity --resolve AAPL --as-of 2024-06-01       # which company held a symbol
+python -m pal.cli identity --cik 320193                            # symbol + name history
+python -m pal.cli coverage --text                                  # loaded data + unmet capabilities
+python -m pal.cli ingest-history                                   # ingestion manifest (incl. failures)
+python -m pal.cli intraday-plan --symbol AAPL --interval 5m --start 2024-01-01 --end 2024-02-01
 python -m pal.cli backup --keep 10           # snapshot + integrity verification
 python -m pal.cli verify                     # platform readiness report
 python -m pal.cli seed                       # load demo datasets
@@ -122,6 +129,7 @@ the right time.
 - [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) — running, configuring and operating the platform
 - [`docs/SECURITY.md`](docs/SECURITY.md) — security model and the no-live-trading guarantee
 - [`docs/DATA.md`](docs/DATA.md) — data sources, provenance and licensing limits
+- [`docs/DATA_PROVIDERS.md`](docs/DATA_PROVIDERS.md) — free vs paid providers, verified live, and the capability gaps
 - [`docs/HARDENING.md`](docs/HARDENING.md) — hardening pass: what changed, what is verified, what is not
 - [`docs/CAPABILITY_MAP.md`](docs/CAPABILITY_MAP.md) — every requested capability mapped to code and evidence
 - [`docs/STATUS.md`](docs/STATUS.md) — completed work and remaining blockers

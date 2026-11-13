@@ -160,6 +160,17 @@ def test_dashboard_snapshot_has_all_sections(db):
     assert snap["risk"]["live_trading_enabled"] is False
 
 
+def test_dashboard_data_status_surfaces_identity_and_gaps(db):
+    """The dashboard must show identity/ingestion coverage and the free-source
+    capability gaps, so a reader cannot mistake missing data for full data."""
+    ds = DashboardService(db).data_status()
+    assert "identity" in ds and "securities" in ds["identity"]
+    assert "ingestion" in ds and "by_status" in ds["ingestion"]
+    assert ds["unsatisfied_capabilities"]
+    assert any("Delisted" in g["capability"]
+               for g in ds["unsatisfied_capabilities"])
+
+
 def test_research_service_full_flow(db, futures_frame):
     dataset_id, _ = futures_frame
     svc = ResearchService(db)

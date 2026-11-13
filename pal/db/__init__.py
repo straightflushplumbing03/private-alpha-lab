@@ -256,6 +256,87 @@ CREATE TABLE IF NOT EXISTS universe_membership (
     entity_name TEXT,
     security_type TEXT
 );
+
+-- Security master: one row per distinct security identity. CIK-anchored where
+-- known, because a ticker is a label that changes and gets reused while the
+-- CIK is the regulator's stable identifier for the issuing company.
+CREATE TABLE IF NOT EXISTS securities (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    cik INTEGER,
+    entity_name TEXT,
+    security_type TEXT NOT NULL DEFAULT 'equity',
+    exchange TEXT,
+    first_seen TEXT,
+    last_seen TEXT,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    source TEXT,
+    UNIQUE (cik)
+);
+
+-- Historical ticker mapping. A symbol belongs to a security over
+-- [effective_from, effective_to]. Ticker changes, reuse and delistings are
+-- separate rows, so a backtest can resolve the correct symbol as of a date and
+-- can see that a symbol once belonged to a different company.
+CREATE TABLE IF NOT EXISTS security_symbols (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    security_id INTEGER NOT NULL REFERENCES securities(id),
+    symbol TEXT NOT NULL,
+    effective_from TEXT NOT NULL,
+    effective_to TEXT,
+    exchange TEXT,
+    source TEXT,
+    UNIQUE (security_id, symbol, effective_from)
+);
+CREATE INDEX IF NOT EXISTS idx_security_symbols_symbol ON security_symbols (symbol);
+
+-- Legal-name history for a security. EDGAR exposes former names with effective
+-- dates; recording them lets a report show that "the company called X" is the
+-- same CIK as today's "Y", without inventing a ticker for the old name.
+CREATE TABLE IF NOT EXISTS security_names (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    security_id INTEGER NOT NULL REFERENCES securities(id),
+    name TEXT NOT NULL,
+    effective_from TEXT,
+    effective_to TEXT,
+    source TEXT,
+    UNIQUE (security_id, name, effective_from)
+);
+
+-- Ingestion manifest. One row per ingestion attempt, success or failure.
+-- Failed attempts are kept so missing data is visible rather than silent.
+CREATE TABLE IF NOT EXISTS ingestion_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    source TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    request_json TEXT,
+    status TEXT NOT NULL DEFAULT 'running',
+    rows_written INTEGER NOT NULL DEFAULT 0,
+    dataset_id INTEGER,
+    checksum TEXT,
+    coverage_start TEXT,
+    coverage_end TEXT,
+    error TEXT,
+    notes TEXT
+);
+
+-- Corporate actions (splits, dividends). The schema is present so a licensed
+-- or exchange feed can populate it; the free feeds used here do not expose
+-- reliable history, so the platform records the gap instead of inventing
+-- adjustments. A dataset's ``corporate_action`` provenance field states whether
+-- prices are adjusted and by whom.
+CREATE TABLE IF NOT EXISTS corporate_actions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    symbol TEXT NOT NULL,
+    action_date TEXT NOT NULL,
+    action_type TEXT NOT NULL,
+    ratio REAL,
+    amount REAL,
+    source TEXT,
+    note TEXT,
+    UNIQUE (symbol, action_date, action_type)
+);
 """
 
 

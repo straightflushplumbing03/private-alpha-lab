@@ -14,6 +14,9 @@ from __future__ import annotations
 import json
 
 from pal.data.budget import ProviderBudget
+from pal.data.coverage import CoverageReport
+from pal.data.ingest import IngestionManifest
+from pal.data.security_master import SecurityMaster
 from pal.data.service import MarketDataService
 from pal.data.universe import Universe
 from pal.db import Database
@@ -54,6 +57,9 @@ class DashboardService:
         self.forward = ForwardObserver(db)
         self.universe = Universe(db)
         self.budget = ProviderBudget(db=db)
+        self.master = SecurityMaster(db)
+        self.manifest = IngestionManifest(db)
+        self.coverage = CoverageReport(db)
 
     def market_overview(self) -> dict:
         rows = self.db.query(
@@ -196,6 +202,10 @@ class DashboardService:
             "provider_budget": self.budget.usage_report(),
             "universe_note": self.universe.coverage_note(),
             "universe_coverage": self.universe.coverage_stats(),
+            "identity": self.master.stats(),
+            "ingestion": self.manifest.summary(),
+            "ingestion_failures": self.manifest.failures(limit=10),
+            "unsatisfied_capabilities": self.coverage.gaps(),
         }
 
     def full_snapshot(self) -> dict:
