@@ -445,6 +445,61 @@ def cmd_scan_history(args) -> int:
     return 0
 
 
+def cmd_pit(args) -> int:
+    """List or build free point-in-time universe sources."""
+    svc = ResearchService(_db())
+
+    if args.list:
+        for s in svc.pit_sources():
+            lic = s["license"] or "NONE (not redistributable)"
+            flag = "usable" if s["redistributable"] else "REFUSED by default"
+            print(f"{s['key']:26s} [{flag}]  license={lic}")
+            print(f"    {s['title']}")
+            print(f"    {s['page']}")
+            print(f"    coverage: {s['coverage']}")
+            print(f"    limits:   {s['limitations']}")
+        return 0
+
+    try:
+        out = svc.build_pit_universe(sources=args.source, cache_dir=args.cache_dir,
+                                     export_csv=args.export_csv,
+                                     allow_unlicensed=args.allow_unlicensed)
+    except (ValueError, OSError) as exc:
+        print(f"PIT build failed: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(out, indent=2))
+        return 0
+
+    for s in out["sources"]:
+        print(f"{s['source']:26s} parsed={s['parsed_rows']:5d} license={s['license']}")
+    for r in out["refused"]:
+        print(f"refused {r['source']}: {r['reason']}")
+    m = out["merge"]
+    print(f"\nmerge: {m['windows_before']} source windows -> {m['windows_after']} "
+          f"(collapsed {m['collapsed']}), inserted {m['inserted']}, "
+          f"skipped {m['skipped_existing']}")
+    if m["conflicts"]:
+        print(f"source conflicts (end-date disagreements): {len(m['conflicts'])}")
+    t = out["totals"]
+    print(f"totals: rows={t['membership_rows']} symbols={t['distinct_symbols']} "
+          f"delisted_rows={t['delisted_rows']} with_cik={t['rows_with_cik']}")
+    print(f"ticker reuse: {out['ticker_reuse']['reused_symbols']} symbols span >1 window")
+    for g in out["gaps"]:
+        print(f"gap: {g}")
+    if args.enrich_cik:
+        try:
+            e = svc.enrich_pit_cik()
+        except Exception as exc:  # noqa: BLE001 - reported, not fatal
+            print(f"CIK enrichment failed: {exc}", file=sys.stderr)
+            return 1
+        print(f"\nCIK enrichment: candidates={e['candidates']} enriched={e['enriched']} "
+              f"unmatched={e['unmatched']}")
+        print(f"note: {e['note']}")
+    return 0
+
+
 def cmd_ingest_history(args) -> int:
     """Show the ingestion manifest: what was attempted, succeeded and failed."""
     svc = ResearchService(_db())
@@ -675,6 +730,20 @@ def build_parser() -> argparse.ArgumentParser:
     sch.add_argument("--limit", type=int, default=25)
     sch.add_argument("--json", action="store_true")
     sch.set_defaults(func=cmd_scan_history)
+
+    pit = sub.add_parser("pit", help="list or build free point-in-time universe sources")
+    pit.add_argument("--list", action="store_true",
+                     help="list known sources, licences and coverage")
+    pit.add_argument("--source", action="append",
+                     help="source key to build (repeatable; default: all redistributable)")
+    pit.add_argument("--cache-dir", help="cache directory for downloaded source files")
+    pit.add_argument("--export-csv", help="write the merged PIT universe to a CSV")
+    pit.add_argument("--allow-unlicensed", action="store_true",
+                     help="fetch sources with no licence (refused by default)")
+    pit.add_argument("--enrich-cik", action="store_true",
+                     help="attach SEC CIK to membership rows where known (current tickers only)")
+    pit.add_argument("--json", action="store_true", help="print the report as JSON")
+    pit.set_defaults(func=cmd_pit)
 
     ih = sub.add_parser("ingest-history",
                         help="show the ingestion manifest (attempts, successes, failures)")

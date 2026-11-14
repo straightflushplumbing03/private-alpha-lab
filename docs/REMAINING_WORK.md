@@ -15,28 +15,45 @@ missing data or credentials.
 
 ## 1. Point-in-time stock universes
 
+- **[CV]** `pal/data/pit_sources.py` (2026-11-14) — free PIT universe pipeline.
+  Loads MIT-licensed historical S&P 500 membership (ticker windows + daily
+  snapshots) into `universe_membership`. Live build: **1,352 merged rows, 1,218 symbols,
+  789 delisted windows**, 830 rows CIK-linked (2,483 source windows collapsed
+  to 1,352; 680 cross-source conflicts recorded). Documented in
+  `docs/PIT_DATASET.md`; dataset at `data/pit/universe_pit.csv`.
 - **[PI]** `pal/data/universe.py` — membership rows are `(symbol, effective_from,
   effective_to)`; `as_of()` filters correctly. CSV import + validation real.
 - **[PI]** `pal/data/edgar_universe.py` — EDGAR-derived identity/activity
   universe (delisted/bankrupt/acquired). Verified live: 10,405 securities; a
   delisted filer resolves.
-- **[BL]** No **licensed index membership** (S&P/Russell). The platform returns
-  "every symbol it has data for" when nothing is loaded and labels it
-  survivorship-biased. Closing this needs a paid PIT membership file.
-- Evidence: `tests/test_universe_pit.py` (15 tests).
+- **[BL]** No **licensed index membership** (S&P/Russell) *beyond the free S&P
+  500 sets*, and no **broad small/micro-cap** PIT universe. The free build covers
+  the S&P 500 only; a PIT small-cap universe is a paid product. When nothing is
+  loaded the platform returns "every symbol it has data for" and labels it
+  survivorship-biased.
+- Evidence: `tests/test_universe_pit.py` (15), `tests/test_pit_sources.py` (19).
 - **Missing test:** `tests/test_universe_pit.py` references a `test_edgar_live.py`
   integration test that does not exist. Add it (marked `live`) or remove the
   reference.
 
 ## 2. Delisted stock and ticker-change handling
 
+- **[CV]** Free PIT membership now includes **789 closed (delisted/removed)
+  windows** with real, source-stated exit dates — e.g. `AABA` 1999→2017. The
+  universe is survivorship-bias-free for the S&P 500.
 - **[CV]** Identity: CIK-anchored `SecurityMaster.resolve(sym, as_of)` returns
   the binding whose window contains the date; reused tickers resolve correctly;
-  `in_window: false` when none matches (no silent guess).
+  `in_window: false` when none matches (no silent guess). 43 symbols span more
+  than one window in the free build.
 - **[CV]** Inactive filers captured with `former_names` and `last_filing`.
-- **[BL]** No **delisted price history**. Yahoo/Stooq return zero rows for
-  delisted tickers (verified live: TWTR, LEHMQ). EDGAR gives identity, not OHLCV.
-- Evidence: `tests/test_data_foundation.py` (17 tests); live probes above.
+- **[BL]** No **delisted price history**. The universe is bias-free but the
+  *price panel* is not: Yahoo/Stooq return zero rows for delisted tickers
+  (verified live: TWTR, LEHMQ), and no free source has delisted OHLCV. EDGAR and
+  the PIT sources give identity/membership, not prices.
+- **[PI]** CIK coverage is partial (830 / 1,352): SEC maps current tickers only,
+  so 522 delisted/renamed rows have no permanent identifier from the free path.
+- Evidence: `tests/test_data_foundation.py` (17), `tests/test_pit_sources.py`;
+  live probes above.
 
 ## 3. Historical float data
 
@@ -168,12 +185,15 @@ missing data or credentials.
 
 **Highest-value build work (see `NEXT_PHASE_ROADMAP.md`):**
 
-3. **Real point-in-time universe data** — the single biggest research-quality
-   gap; without it every small-cap result is survivorship-biased. The scanner
-   (now built, §11) makes this gap visible rather than silent: a small-cap
-   screen against data without float/premarket returns `degraded`.
-4. **Delisted / historical price data** — needed for both small-cap research and
-   honest backtests over long horizons.
+3. **Real point-in-time universe data** — *partly closed (2026-11-14)*: the free
+   MIT S&P 500 PIT universe is now built (`pal/data/pit_sources.py`), so large-cap
+   research is survivorship-bias-free. The remaining gap is **broad
+   small/micro-cap** PIT membership, which is paid. The scanner (built, §11) makes
+   the residual gap visible: a small-cap screen against data without
+   float/premarket returns `degraded`.
+4. **Delisted / historical price data** — still the top blocker. The universe is
+   now bias-free, but delisted names have **no free prices**, so the price panel
+   remains survivorship-biased. Needs a paid feed.
 5. **A live market-data feed + scheduler** to make paper trading and the scanner
    actually continuous (both are currently on-demand over loaded bars).
 6. **News/catalyst ingestion** — currently entirely absent.

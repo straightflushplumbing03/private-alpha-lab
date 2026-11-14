@@ -11,6 +11,7 @@ from pal.data.coverage import CoverageReport
 from pal.data.futures import point_value
 from pal.data.ingest import DataIngestor, IngestionManifest
 from pal.data.intraday import plan_intraday
+from pal.data.pit_sources import PIT_SOURCES, PitSourceClient, build_pit_universe
 from pal.data.security_master import SecurityMaster
 from pal.data.service import MarketDataService
 from pal.data.universe import Universe
@@ -95,6 +96,29 @@ class ResearchService:
 
     def universe_note(self) -> str:
         return self.universe.coverage_note()
+
+    # -- point-in-time universe sources ----------------------------------
+    def pit_sources(self) -> list[dict]:
+        return [
+            {"key": s.key, "title": s.title, "page": s.page, "license": s.license,
+             "redistributable": s.redistributable, "kind": s.kind,
+             "coverage": s.coverage, "limitations": s.limitations}
+            for s in PIT_SOURCES.values()
+        ]
+
+    def build_pit_universe(self, *, sources: list[str] | None = None,
+                           cache_dir: str | None = None,
+                           export_csv: str | None = None,
+                           allow_unlicensed: bool = False) -> dict:
+        client = PitSourceClient(cache_dir=cache_dir)
+        return build_pit_universe(db=self.db, sources=sources, client=client,
+                                  export_csv=export_csv,
+                                  allow_unlicensed=allow_unlicensed)
+
+    def enrich_pit_cik(self) -> dict:
+        from pal.data.pit_sources import enrich_with_cik
+
+        return enrich_with_cik(db=self.db, edgar=self.ingest.edgar)
 
     # -- strategies ------------------------------------------------------
     def strategies(self) -> list[dict]:

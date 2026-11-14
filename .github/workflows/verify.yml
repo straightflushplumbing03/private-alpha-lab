@@ -50,6 +50,8 @@ jobs:
           python -m pal.cli lookahead --dataset 1
           python -m pal.cli scan --preset futures-index
           python -m pal.cli scan-history
+          python -m pal.cli universe --csv data/pit/universe_pit.csv
+          python -m pal.cli universe --as-of 2000-01-03
           python -m pal.cli backup
           python -m pal.cli verify
 
