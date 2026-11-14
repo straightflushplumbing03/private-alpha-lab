@@ -337,6 +337,28 @@ CREATE TABLE IF NOT EXISTS corporate_actions (
     note TEXT,
     UNIQUE (symbol, action_date, action_type)
 );
+
+-- Screener runs. Each row is one screen: the criteria applied (and their hash),
+-- the datasets screened, the outcome buckets and the software revision. Kept
+-- append-only so a screen cannot be re-run under different criteria and passed
+-- off as the same result. Matched/degraded symbols are stored as JSON so the
+-- report can be reconstructed without re-reading the bars.
+CREATE TABLE IF NOT EXISTS scans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scan_id TEXT NOT NULL UNIQUE,
+    preset TEXT,
+    criteria_json TEXT NOT NULL,
+    criteria_hash TEXT NOT NULL,
+    dataset_ids_json TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'ok',
+    counts_json TEXT,
+    matched_json TEXT,
+    degraded_json TEXT,
+    notes TEXT,
+    git_commit TEXT,
+    software_version TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 """
 
 
@@ -435,6 +457,18 @@ CREATE TRIGGER IF NOT EXISTS dataset_versions_no_update
 BEFORE UPDATE ON dataset_versions
 BEGIN
     SELECT RAISE(ABORT, 'dataset provenance history is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS scans_no_delete
+BEFORE DELETE ON scans
+BEGIN
+    SELECT RAISE(ABORT, 'scan records are append-only and cannot be deleted');
+END;
+
+CREATE TRIGGER IF NOT EXISTS scans_no_update
+BEFORE UPDATE ON scans
+BEGIN
+    SELECT RAISE(ABORT, 'scan records are append-only and cannot be modified');
 END;
 """
 

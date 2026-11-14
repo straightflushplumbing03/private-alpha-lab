@@ -381,6 +381,70 @@ def cmd_coverage(args) -> int:
     return 0
 
 
+def cmd_scan(args) -> int:
+    """Screen loaded datasets against a universe preset or explicit criteria."""
+    svc = ResearchService(_db())
+    criteria = None
+    if args.criteria:
+        try:
+            criteria = json.loads(args.criteria)
+        except json.JSONDecodeError as exc:
+            print(f"--criteria must be JSON: {exc}", file=sys.stderr)
+            return 2
+    if not args.preset and not criteria:
+        print("scan needs --preset or --criteria", file=sys.stderr)
+        return 2
+    try:
+        out = svc.scan(preset=args.preset, criteria=criteria,
+                       symbols=args.symbol, dataset_ids=args.dataset,
+                       record=not args.no_record, notes=args.notes)
+    except (ValueError, KeyError) as exc:
+        print(f"scan failed: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(out, indent=2))
+        return 0
+
+    c = out["counts"]
+    print(f"scan status: {out['status']}  "
+          f"(screened {c['screened']}, matched {c['matched']}, "
+          f"degraded {c['degraded']}, rejected {c['rejected']})")
+    if out.get("preset"):
+        print(f"preset: {out['preset']}")
+    if out["matched"]:
+        print("\nmatched:")
+        for r in out["matched"]:
+            print(f"  {r['symbol']:10s} close={r['close']} as_of={r['as_of']}")
+    if out["degraded"]:
+        print("\ndegraded (cannot be fully evaluated — NOT a match):")
+        for r in out["degraded"]:
+            print(f"  {r['symbol']:10s} missing: {','.join(r['missing_features'])}")
+    for note in out["notes"]:
+        print(f"note: {note}")
+    if out.get("scan_id"):
+        print(f"\nrecorded as {out['scan_id']}")
+    return 0
+
+
+def cmd_scan_history(args) -> int:
+    """Show recorded screens."""
+    svc = ResearchService(_db())
+    out = svc.scan_history(limit=args.limit)
+    if args.json:
+        print(json.dumps(out, indent=2))
+        return 0
+    if not out["scans"]:
+        print("no scans recorded yet")
+    for s in out["scans"]:
+        counts = s.get("counts") or {}
+        print(f"{s['created_at']}  {s['scan_id']}  preset={s.get('preset')}  "
+              f"status={s['status']}  matched={counts.get('matched')}  "
+              f"degraded={counts.get('degraded')}")
+    print(f"\npresets: {', '.join(out['presets'])}")
+    return 0
+
+
 def cmd_ingest_history(args) -> int:
     """Show the ingestion manifest: what was attempted, succeeded and failed."""
     svc = ResearchService(_db())
@@ -592,6 +656,25 @@ def build_parser() -> argparse.ArgumentParser:
                          help="report loaded data and unmet capabilities")
     cov.add_argument("--text", action="store_true", help="human-readable report")
     cov.set_defaults(func=cmd_coverage)
+
+    sc = sub.add_parser("scan", help="screen loaded datasets against a universe preset")
+    sc.add_argument("--preset", choices=["equity-smallcap", "equity-liquid",
+                                         "futures-index"],
+                    help="built-in universe to screen for")
+    sc.add_argument("--criteria", help="explicit criteria as a JSON list (overrides --preset)")
+    sc.add_argument("--symbol", action="append", help="restrict to a symbol (repeatable)")
+    sc.add_argument("--dataset", type=int, action="append",
+                    help="restrict to a dataset id (repeatable)")
+    sc.add_argument("--notes", default="", help="free-text note stored with the scan")
+    sc.add_argument("--no-record", action="store_true",
+                    help="do not write the scan to the append-only scan log")
+    sc.add_argument("--json", action="store_true", help="print the full report as JSON")
+    sc.set_defaults(func=cmd_scan)
+
+    sch = sub.add_parser("scan-history", help="show recorded screens")
+    sch.add_argument("--limit", type=int, default=25)
+    sch.add_argument("--json", action="store_true")
+    sch.set_defaults(func=cmd_scan_history)
 
     ih = sub.add_parser("ingest-history",
                         help="show the ingestion manifest (attempts, successes, failures)")

@@ -134,9 +134,19 @@ missing data or credentials.
 
 ## 11. Stock scanner / screener
 
-- **[NI]** **Does not exist.** No module, no CLI command, no reference beyond one
-  unrelated comment. If a live scanner (the brief's Module list §2) is wanted, it
-  is net-new work.
+- **[CV] Built** (`pal/scanner/`, `pal/cli.py scan`). Screens loaded datasets
+  against a universe preset (`equity-smallcap`, `equity-liquid`,
+  `futures-index`) or explicit criteria, at the most recent bar. Reuses the
+  registered feature library and the `Condition` operator semantics so a screen
+  and a strategy cannot drift apart. Each screen is recorded in the append-only
+  `scans` table (`pal/cli.py scan-history`).
+- **[CV]** Honesty property, tested: a required criterion whose input feature is
+  missing (e.g. float, premarket) yields a `degraded` symbol, **never** a
+  `matched` one. A screen that cannot be evaluated reports `status: degraded`.
+- **[PI]** It is a *screener over already-loaded bars*, not a live market
+  scanner: there is no streaming feed and no scheduling (the same limitation as
+  forward paper observation). Screening a real small-cap universe therefore
+  still depends on the point-in-time data gap in §1–§2.
 
 ## 12. Repository and process hygiene
 
@@ -152,16 +162,18 @@ missing data or credentials.
 
 **Fix before anything else (cheap, high value):**
 
-1. **~~Merge PR #5~~ DONE** — merged 2026-11-13. The next land-the-work item is
-   **merge PR #6** (this audit: four docs + two fixes + two regression tests).
+1. **~~Merge PR #5~~ DONE** — merged 2026-11-13. **~~Merge PR #6~~ DONE** —
+   merged 2026-11-13 (`Main` → `5e63ff9`). The four audit docs are on `Main`.
 2. **Add the missing `test_edgar_live.py`** or delete the dangling reference.
 
 **Highest-value build work (see `NEXT_PHASE_ROADMAP.md`):**
 
 3. **Real point-in-time universe data** — the single biggest research-quality
-   gap; without it every small-cap result is survivorship-biased.
+   gap; without it every small-cap result is survivorship-biased. The scanner
+   (now built, §11) makes this gap visible rather than silent: a small-cap
+   screen against data without float/premarket returns `degraded`.
 4. **Delisted / historical price data** — needed for both small-cap research and
    honest backtests over long horizons.
-5. **A live market-data feed + scheduler** to make paper trading actually
-   continuous.
+5. **A live market-data feed + scheduler** to make paper trading and the scanner
+   actually continuous (both are currently on-demand over loaded bars).
 6. **News/catalyst ingestion** — currently entirely absent.

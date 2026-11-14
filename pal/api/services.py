@@ -25,6 +25,8 @@ from pal.experiments.store import ExperimentStore
 from pal.paper.forward import ForwardObserver
 from pal.paper.simulator import PaperExecution, PaperTrader, portfolio_exposure
 from pal.ranking import rank_experiments, validated
+from pal.scanner import Criterion, PRESETS, criteria_for_preset, scan
+from pal.scanner.store import ScanStore
 from pal.strategies.library import by_asset_class, library as strategy_library
 from pal.strategies.registry import StrategyRegistry
 from pal.strategies.spec import StrategySpec
@@ -49,6 +51,7 @@ class ResearchService:
         self.ingest = DataIngestor(db)
         self.manifest = IngestionManifest(db)
         self.coverage = CoverageReport(db)
+        self.scans = ScanStore(db)
 
     # -- data foundation -------------------------------------------------
     def data_coverage(self) -> dict:
@@ -228,6 +231,51 @@ class ResearchService:
             if d:
                 details.append(d)
         return portfolio_exposure(details)
+
+    # -- scanner / screener ---------------------------------------------
+    def scan(self, *, preset: str | None = None, criteria: list[dict] | None = None,
+             symbols: list[str] | None = None, dataset_ids: list[int] | None = None,
+             record: bool = True, notes: str = "") -> dict:
+        """Screen the loaded datasets and optionally record the screen.
+
+        ``preset`` names a built-in universe (see ``pal.scanner.PRESETS``);
+        ``criteria`` overrides it with explicit rules. ``symbols`` restricts the
+        screen to named symbols; ``dataset_ids`` restricts it to specific
+        datasets. The report is always honest about criteria it could not
+        evaluate (see ``pal.scanner``).
+        """
+        if criteria:
+            rules = [Criterion.from_dict(d) for d in criteria]
+        elif preset:
+            rules = criteria_for_preset(preset)
+        else:
+            raise ValueError("scan needs a preset or explicit criteria")
+
+        want = {s.upper() for s in symbols} if symbols else None
+        wanted_ids = set(dataset_ids) if dataset_ids else None
+
+        items: list[tuple[dict, object]] = []
+        used_ids: list[int] = []
+        for ds in self.data.list_datasets():
+            sym = (ds.get("symbol") or "").upper()
+            if want is not None and sym not in want:
+                continue
+            if wanted_ids is not None and ds["id"] not in wanted_ids:
+                continue
+            items.append((ds, self.data.load_frame(ds["id"])))
+            used_ids.append(ds["id"])
+
+        report = scan(items, rules)
+        report["preset"] = preset
+        report["screened_datasets"] = used_ids
+        if record:
+            report["scan_id"] = self.scans.record(
+                report=report, preset=preset, dataset_ids=used_ids, notes=notes)
+        return report
+
+    def scan_history(self, limit: int = 25) -> dict:
+        return {"scans": self.scans.recent(limit=limit),
+                "presets": sorted(PRESETS.keys())}
 
     # -- ranking ---------------------------------------------------------
     def ranking(self, *, limit: int = 25) -> dict:

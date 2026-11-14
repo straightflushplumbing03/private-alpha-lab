@@ -8,7 +8,7 @@ market data or a live provider — so no claim is made that it works end to end 
 real data.
 
 Repository: `github.com/straightflushplumbing03/private-alpha-lab` (private).
-Test suite: **240 passing**. CI: green on `Main`.
+Test suite: **261 passing**. CI: green on `Main`.
 
 ## Phase 2 — data foundation
 
@@ -45,6 +45,7 @@ Test suite: **240 passing**. CI: green on `Main`.
 | 6 | Paper trading (replay + forward) | `pal/paper/{simulator,forward}.py` | `tests/test_paper_ranking.py`, `tests/test_hardening.py` | Verified; never places an order |
 | 7 | Strategy ranking (multi-measure) | `pal/ranking/__init__.py` | `tests/test_paper_ranking.py` | Verified |
 | 8 | Security, auth, backups, logging | `pal/security/*`, `pal/db/backup.py`, `pal/logging_setup.py`, `pal/config.py` | `tests/test_security.py`, `tests/test_backup.py`, `tests/test_safety_invariants.py` | Verified |
+| — | Scanner / screener (universe pre-filter) | `pal/scanner/{__init__,store}.py`, `pal/cli.py scan` | `tests/test_scan.py` | Verified on synthetic data; honest about missing float/premarket (reports `degraded`, never a false match) |
 
 ## Module-by-module detail
 
