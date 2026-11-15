@@ -24,6 +24,7 @@ measures, and **paper-trades** the survivors.
 | 6. Paper trading simulator | working | `pal/paper/` |
 | 7. Strategy ranking | working | `pal/ranking/` |
 | 8. Security, auth, backups, logging | working | `pal/security/`, `pal/db/`, `pal/logging_setup.py` |
+| LDMS master strategy (3 families, scoring, risk, journal) | working | `pal/ldms/` (see [`docs/LDMS.md`](docs/LDMS.md)) |
 
 Every experiment is stored, including ones that produced no trades or lost
 money. Nothing is deleted, and in-sample results are never presented as
@@ -96,6 +97,13 @@ python -m pal.cli identity --cik 320193                            # symbol + na
 python -m pal.cli coverage --text                                  # loaded data + unmet capabilities
 python -m pal.cli ingest-history                                   # ingestion manifest (incl. failures)
 python -m pal.cli intraday-plan --symbol AAPL --interval 5m --start 2024-01-01 --end 2024-02-01
+python -m pal.cli ldms --variants            # LDMS families: liquidity sweep, continuation, compression
+python -m pal.cli ldms --dataset N --map     # live liquidity map (sweeps, FVGs, order blocks)
+python -m pal.cli ldms --dataset N --environment  # market-regime classification + family selection
+python -m pal.cli ldms --dataset N --score   # 100-point setup score with per-component reasons
+python -m pal.cli ldms --dataset N --run     # run LDMS families through the discovery engine
+python -m pal.cli ldms --dataset N --run --ablations  # with/without each component
+python -m pal.cli ldms --dataset N --journal # record every setup (taken and skipped)
 python -m pal.cli backup --keep 10           # snapshot + integrity verification
 python -m pal.cli verify                     # platform readiness report
 python -m pal.cli seed                       # load demo datasets
@@ -137,6 +145,7 @@ the right time.
 - [`docs/REMAINING_WORK.md`](docs/REMAINING_WORK.md) — every unfinished feature, classified
 - [`docs/DATA_REQUIREMENTS.md`](docs/DATA_REQUIREMENTS.md) — per-capability data needs, gaps and cheapest sources
 - [`docs/NEXT_PHASE_ROADMAP.md`](docs/NEXT_PHASE_ROADMAP.md) — the next development milestone, in priority order
+- [`docs/LDMS.md`](docs/LDMS.md) — the Liquidity-to-Displacement Master Strategy module
 
 ## Configuration
 

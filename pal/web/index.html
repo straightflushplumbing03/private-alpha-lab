@@ -105,6 +105,22 @@
         <div><label>Strategy</label><select id="pt-strategy"></select></div>
         <button type="submit">Run paper simulation</button>
       </form>
+
+      <form class="stack" id="form-ldms">
+        <h3 style="margin-top:0">Run LDMS campaign</h3>
+        <div><label>Dataset</label><select id="l-dataset"></select></div>
+        <div><label>Include ablations</label>
+          <select id="l-ablations"><option value="false">no</option>
+            <option value="true">yes</option></select></div>
+        <button type="submit">Run LDMS</button>
+      </form>
+
+      <form class="stack" id="form-ldms-paper">
+        <h3 style="margin-top:0">Paper trade an LDMS variant</h3>
+        <div><label>Dataset</label><select id="lp-dataset"></select></div>
+        <div><label>Variant</label><select id="lp-strategy"></select></div>
+        <button type="submit">Paper simulate (no live orders)</button>
+      </form>
     </div>
     <pre class="log" id="action-log" style="margin-top:12px">Ready.</pre>
   </div>
@@ -140,6 +156,40 @@
   <div class="card" style="margin-bottom:16px">
     <h2>Paper-trading performance</h2>
     <div id="paper"></div>
+  </div>
+
+  <!-- LDMS -->
+  <div class="card" style="margin-bottom:16px">
+    <h2>LDMS — Liquidity-to-Displacement Master Strategy</h2>
+    <div class="notice info">
+      Research and paper trading only. LDMS produces signals, scores and
+      simulated risk decisions. It cannot place an order. NO TRADE is a valid
+      output.
+    </div>
+    <div class="grid cols-4" style="margin-bottom:12px">
+      <div class="card"><h2>LDMS experiments</h2><div class="kpi" id="ldms-kpi-exp">–</div>
+        <div class="kpi-label" id="ldms-kpi-exp-sub">recorded</div></div>
+      <div class="card"><h2>OOS positive</h2><div class="kpi" id="ldms-kpi-oos">–</div>
+        <div class="kpi-label">out-of-sample expectancy &gt; 0</div></div>
+      <div class="card"><h2>Environment</h2><div class="kpi" id="ldms-kpi-env">–</div>
+        <div class="kpi-label">current regime</div></div>
+      <div class="card"><h2>Selection</h2><div class="kpi" id="ldms-kpi-sel">–</div>
+        <div class="kpi-label">family or NO TRADE</div></div>
+    </div>
+    <div class="grid cols-2" style="margin-bottom:12px">
+      <div><h3>Strategy variants</h3><div id="ldms-variants"></div></div>
+      <div><h3>Latest setup score</h3><div id="ldms-score"></div></div>
+    </div>
+    <div class="grid cols-2" style="margin-bottom:12px">
+      <div><h3>Liquidity levels (recent)</h3><div id="ldms-levels"></div></div>
+      <div><h3>Active FVG / order blocks</h3><div id="ldms-zones"></div></div>
+    </div>
+    <div class="grid cols-2" style="margin-bottom:12px">
+      <div><h3>Recorded LDMS experiments</h3><div id="ldms-experiments"></div></div>
+      <div><h3>Risk limits (simulated)</h3><div id="ldms-risk"></div></div>
+    </div>
+    <h3>Glossary</h3>
+    <div id="ldms-glossary"></div>
   </div>
 </main>
 

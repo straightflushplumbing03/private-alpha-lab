@@ -173,10 +173,82 @@ def create_app(db: Database, settings: Settings) -> Flask:
             "paper": dashboard.paper_performance,
             "risk": dashboard.risk_monitoring,
             "data": dashboard.data_status,
+            "ldms": dashboard.ldms,
         }.get(section)
         if fn is None:
             return jsonify({"error": "unknown section"}), 404
         return jsonify(fn())
+
+    # -- LDMS ------------------------------------------------------------
+    @app.get("/api/ldms")
+    @require_auth
+    def ldms_snapshot():
+        dataset_id = request.args.get("dataset_id", type=int)
+        return jsonify(research.ldms(dataset_id=dataset_id))
+
+    @app.get("/api/ldms/glossary")
+    @require_auth
+    def ldms_glossary():
+        return jsonify(research.ldms_glossary())
+
+    @app.post("/api/ldms/run")
+    @require_auth
+    @require_write
+    def ldms_run():
+        body = request.get_json(silent=True) or {}
+        if not body.get("dataset_id"):
+            return jsonify({"error": "dataset_id is required"}), 400
+        out = research.ldms_run_campaign(
+            dataset_id=int(body["dataset_id"]),
+            asset_class=body.get("asset_class"),
+            families=body.get("families"),
+            include_ablations=bool(body.get("include_ablations", False)),
+            notes=body.get("notes", "ldms api campaign"),
+        )
+        if "error" in out:
+            return jsonify(out), 400
+        return jsonify({"n_candidates": out.get("n_candidates"),
+                        "results": [{"strategy_key": r["strategy_key"],
+                                     "status": r["status"],
+                                     "in_sample_trades": (r.get("in_sample") or {}).get("trades", 0),
+                                     "oos_trades": (r.get("out_of_sample") or {}).get("trades", 0),
+                                     "robustness": (r.get("robustness") or {}).get("verdict")}
+                                    for r in out.get("results", [])]})
+
+    @app.post("/api/ldms/journal")
+    @require_auth
+    @require_write
+    def ldms_journal():
+        body = request.get_json(silent=True) or {}
+        if not body.get("dataset_id"):
+            return jsonify({"error": "dataset_id is required"}), 400
+        out = research.ldms_journal_signals(dataset_id=int(body["dataset_id"]),
+                                            families=body.get("families"))
+        if "error" in out:
+            return jsonify(out), 400
+        return jsonify(out)
+
+    @app.get("/api/ldms/journal")
+    @require_auth
+    def ldms_journal_list():
+        return jsonify(research.ldms_journal_list(
+            limit=request.args.get("limit", default=100, type=int),
+            strategy_key=request.args.get("strategy_key")))
+
+    @app.post("/api/ldms/paper")
+    @require_auth
+    @require_write
+    def ldms_paper():
+        """Paper-trade one LDMS variant. Simulation only — no live orders."""
+        body = request.get_json(silent=True) or {}
+        if not body.get("dataset_id") or not body.get("strategy_key"):
+            return jsonify({"error": "dataset_id and strategy_key are required"}), 400
+        out = research.ldms_paper_trade(dataset_id=int(body["dataset_id"]),
+                                        strategy_key=str(body["strategy_key"]),
+                                        starting_equity=float(body.get("starting_equity", 100_000.0)))
+        if "error" in out:
+            return jsonify(out), 400
+        return jsonify(out)
 
     # -- data ------------------------------------------------------------
     @app.get("/api/datasets")

@@ -78,6 +78,19 @@ def run_backtest(frame: pd.DataFrame, features: pd.DataFrame, spec: StrategySpec
     exit_sig = spec.exit_mask(features).to_numpy(dtype=bool)
     direction = 1 if spec.direction >= 0 else -1
 
+    # Structural risk levels: a feature column holding a *price*. Read at the
+    # entry-signal bar (known before the fill), never at the fill bar.
+    stop_arr = None
+    if spec.stop_feature:
+        if spec.stop_feature not in features.columns:
+            raise KeyError(f"stop_feature not computed: {spec.stop_feature}")
+        stop_arr = features[spec.stop_feature].to_numpy(dtype=float)
+    target_arr = None
+    if spec.target_feature:
+        if spec.target_feature not in features.columns:
+            raise KeyError(f"target_feature not computed: {spec.target_feature}")
+        target_arr = features[spec.target_feature].to_numpy(dtype=float)
+
     trades: list[Trade] = []
     equity_curve: list[dict] = []
 
@@ -96,12 +109,53 @@ def run_backtest(frame: pd.DataFrame, features: pd.DataFrame, spec: StrategySpec
             continue
 
         entry_price = apply_fill(entry_raw, direction, +1 if direction > 0 else -1, cost)
-        stop = spec.stop_loss_pct
-        target = spec.take_profit_pct
-        stop_price = entry_price * (1 - stop) if (stop and direction > 0) else (
-            entry_price * (1 + stop) if stop else None)
-        target_price = entry_price * (1 + target) if (target and direction > 0) else (
-            entry_price * (1 - target) if target else None)
+
+        # Resolve stop/target: structural level if configured, else percentage.
+        stop_price = None
+        target_price = None
+        if stop_arr is not None:
+            level = stop_arr[i]
+            if not np.isfinite(level) or level <= 0:
+                i += 1
+                continue  # no structural stop known -> no trade
+            # A structural stop must sit on the losing side of the fill.
+            if direction > 0 and level >= entry_price:
+                i += 1
+                continue
+            if direction < 0 and level <= entry_price:
+                i += 1
+                continue
+            stop_price = level
+        else:
+            stop = spec.stop_loss_pct
+            stop_price = entry_price * (1 - stop) if (stop and direction > 0) else (
+                entry_price * (1 + stop) if stop else None)
+        if target_arr is not None:
+            level = target_arr[i]
+            if not np.isfinite(level) or level <= 0:
+                i += 1
+                continue  # no liquidity target known -> no trade
+            if direction > 0 and level <= entry_price:
+                i += 1
+                continue
+            if direction < 0 and level >= entry_price:
+                i += 1
+                continue
+            target_price = level
+        else:
+            target = spec.take_profit_pct
+            target_price = entry_price * (1 + target) if (target and direction > 0) else (
+                entry_price * (1 - target) if target else None)
+
+        # Planned reward/risk gate: skip the trade when the target does not
+        # justify the risk. Uses levels already known at the signal bar.
+        if (spec.min_reward_risk is not None and stop_price is not None
+                and target_price is not None):
+            risk = abs(entry_price - stop_price)
+            reward = abs(target_price - entry_price)
+            if risk <= 0 or (reward / risk) < spec.min_reward_risk:
+                i += 1
+                continue
 
         exit_idx = None
         exit_price = None

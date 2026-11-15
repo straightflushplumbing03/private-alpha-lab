@@ -235,6 +235,29 @@ CREATE TABLE IF NOT EXISTS event_log (
     detail TEXT
 );
 
+-- LDMS signal journal. Append-only record of every LDMS setup the detectors
+-- produced, whether or not a trade was taken, so "no trade" decisions and
+-- skipped setups are preserved as research evidence rather than discarded.
+CREATE TABLE IF NOT EXISTS ldms_signals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    dataset_id INTEGER REFERENCES datasets(id),
+    symbol TEXT,
+    strategy_key TEXT,
+    family TEXT,
+    direction INTEGER,
+    environment TEXT,
+    score REAL,
+    classification TEXT,
+    decision TEXT,
+    entry_price REAL,
+    stop_price REAL,
+    target_price REAL,
+    planned_rr REAL,
+    detail_json TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS schema_meta (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -435,6 +458,18 @@ CREATE TRIGGER IF NOT EXISTS dataset_versions_no_update
 BEFORE UPDATE ON dataset_versions
 BEGIN
     SELECT RAISE(ABORT, 'dataset provenance history is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS ldms_signals_no_delete
+BEFORE DELETE ON ldms_signals
+BEGIN
+    SELECT RAISE(ABORT, 'the LDMS signal journal is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS ldms_signals_no_update
+BEFORE UPDATE ON ldms_signals
+BEGIN
+    SELECT RAISE(ABORT, 'the LDMS signal journal is append-only');
 END;
 """
 
