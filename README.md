@@ -63,7 +63,7 @@ python -m pal.cli serve
 Run the tests:
 
 ```bash
-python -m pytest tests/ -q          # 368 passed, 1 skipped (live catalyst)
+python -m pytest tests/ -q          # 374 passed, 1 skipped (live catalyst)
 python scripts/smoke_test.py        # end-to-end sanity check
 python scripts/verify_platform.py   # safety invariants + HTTP headers
 ```
@@ -76,7 +76,7 @@ python scripts/verify_platform.py   # safety invariants + HTTP headers
 python -m pal.cli init                      # create the database
 python -m pal.cli create-user --email E      # create an account (prompts for password)
 python -m pal.cli fetch --adapter A --symbol S --interval I --start D --end D
-#   free adapters: synthetic | csv | stooq | yfinance
+#   free adapters: synthetic | csv | stooq | yfinance | alpaca (IEX, key off by default)
 #   yfinance extras: --float --premarket --benchmark SPY
 python -m pal.cli campaign --dataset N       # run all strategies + generated combinations
 python -m pal.cli experiment --dataset N --strategy KEY
