@@ -32,6 +32,10 @@ off, bound to `127.0.0.1`).
 | `PAL_SESSION_TTL_SECONDS` | `28800` | session lifetime |
 | `PAL_LOGIN_MAX_ATTEMPTS` | `8` | failed logins before lockout |
 | `PAL_LOGIN_LOCKOUT_SECONDS` | `900` | lockout duration |
+| `PAL_BOOTSTRAP_EMAIL` | *(unset)* | first-run account email (hosted deploys) |
+| `PAL_BOOTSTRAP_PASSWORD` | *(unset)* | first-run account password |
+| `PAL_BOOTSTRAP_ROLE` | `researcher` | role for the bootstrapped account |
+| `PAL_BOOTSTRAP_RESET` | `false` | rotate the bootstrap password on boot |
 
 ## First run
 
@@ -41,6 +45,67 @@ python -m pal.cli create-user --email you@example.com
 python -m pal.cli seed            # optional demo data
 python -m pal.cli serve
 ```
+
+## Account bootstrap (hosted deploys)
+
+A hosted deploy has no interactive terminal, so `pal.cli create-user` cannot be
+used there. Set `PAL_BOOTSTRAP_EMAIL` and `PAL_BOOTSTRAP_PASSWORD` in the
+environment instead: the application creates that account on startup **if it
+does not already exist**. An existing account is never overwritten, so a
+redeploy cannot silently reset a live password. Set `PAL_BOOTSTRAP_RESET=true`
+only when you intend to rotate the password on the next boot.
+
+```bash
+PAL_BOOTSTRAP_EMAIL=op@example.com \
+PAL_BOOTSTRAP_PASSWORD='a-strong-password' \
+python -m pal.cli serve
+```
+
+Safety properties:
+
+* The password is stored only as a PBKDF2 hash and is never logged or echoed.
+* If only one of the two variables is set, bootstrap does nothing (fails closed).
+* Creation and any reset are recorded in `event_log` as `warn` events.
+* Leave both unset and use `pal.cli create-user` locally.
+
+## Deploying on Render
+
+`render.yaml`, `Procfile` and `wsgi.py` are committed, so a Render Blueprint
+deploy is reproducible. The service runs
+`gunicorn --bind 0.0.0.0:$PORT wsgi:app` and the health check is `/api/health`.
+
+Set these in the Render dashboard (Environment tab); the two secrets are marked
+`sync: false` in `render.yaml` so they are prompted for rather than committed:
+
+| Key | Value |
+|---|---|
+| `PAL_BOOTSTRAP_EMAIL` | the operator account email |
+| `PAL_BOOTSTRAP_PASSWORD` | the operator account password |
+| `PAL_AUTH_REQUIRED` | `true` |
+
+### Persistence caveat (important)
+
+The free plan has **no persistent disk**. `render.yaml` sets
+`PAL_DATA_DIR=/tmp/pal`, so the SQLite database — including any account in it —
+is recreated on every deploy or restart. The bootstrap account is what makes
+that survivable: it is re-seeded on each cold start. All research history
+(datasets, experiments, paper runs) is lost on restart under this setting.
+
+For durable history, attach a Render Disk (requires a paid instance type) and
+point `PAL_DATA_DIR` at its mount path:
+
+```yaml
+    disk:
+      name: pal-data
+      mountPath: /var/pal
+      sizeGB: 1
+    envVars:
+      - key: PAL_DATA_DIR
+        value: /var/pal
+```
+
+With a disk attached, drop `PAL_BOOTSTRAP_PASSWORD` once you have signed in and
+changed it, or leave `PAL_BOOTSTRAP_RESET` unset so the stored password is kept.
 
 ## Running the dashboard
 
