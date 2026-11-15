@@ -8,7 +8,7 @@ market data or a live provider — so no claim is made that it works end to end 
 real data.
 
 Repository: `github.com/straightflushplumbing03/private-alpha-lab` (private).
-Test suite: **261 passing**. CI: green on `Main`.
+Test suite: **280 passing**. CI: green on `Main`.
 
 ## Phase 2 — data foundation
 
@@ -21,6 +21,16 @@ Test suite: **261 passing**. CI: green on `Main`.
 | 5 | Intraday ingestion plan (session grid + free cap) | `pal/data/intraday.py`, `pal/cli.py intraday-plan` | `tests/test_intraday.py` | Verified |
 | 6 | Provider research (free vs paid, gaps) | `docs/DATA_PROVIDERS.md` | live endpoint probes recorded 2026-11-07 | Verified |
 | 7 | Continuous futures splice (roll-aware) | `pal/data/continuous.py`, `pal/cli.py continuous` | `tests/test_continuous.py`; live 2-contract splice (1 roll, 80 rows) | Verified |
+
+## Phase 4 — free point-in-time universe
+
+| # | Module | Code | Evidence | Status |
+|---|---|---|---|---|
+| 1 | Free PIT source registry (licence-gated) | `pal/data/pit_sources.py` (`PIT_SOURCES`) | `tests/test_pit_sources.py` | Verified; unlicensed sources refused by default |
+| 2 | Ticker-window + daily-snapshot parsers | `pal/data/pit_sources.py` | `tests/test_pit_sources.py` | Verified on real MIT sources (1,262 + 1,221 windows) |
+| 3 | Survivorship-bias-free universe build | `pal/cli.py pit`, `build_pit_universe` | live build: **1,352 merged rows, 1,218 symbols, 789 delisted windows** | Verified; MIT sources only |
+| 4 | SEC CIK enrichment (permanent id) | `enrich_with_cik` | live: 830 / 1,352 rows linked | Verified; current tickers only (522 unmatched) |
+| 5 | Documented dataset + limitations | `data/pit/universe_pit.csv`, `docs/PIT_DATASET.md` | reproduced via `python -m pal.cli pit` | Verified |
 
 ## Phase 3 — data integrity & robustness modules
 

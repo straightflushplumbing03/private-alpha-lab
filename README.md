@@ -94,6 +94,8 @@ python -m pal.cli identity --build-ticker-map --as-of 2026-01-01  # security mas
 python -m pal.cli identity --resolve AAPL --as-of 2024-06-01       # which company held a symbol
 python -m pal.cli identity --cik 320193                            # symbol + name history
 python -m pal.cli coverage --text                                  # loaded data + unmet capabilities
+python -m pal.cli pit --list                                        # free PIT universe sources + licences
+python -m pal.cli pit --cache-dir .cache --enrich-cik               # build survivorship-bias-free universe
 python -m pal.cli scan --preset equity-smallcap                     # screen loaded datasets (reports 'degraded' if float/premarket missing)
 python -m pal.cli scan --criteria '[{"feature":"close","op":"between","value":0.5,"value2":5}]'
 python -m pal.cli scan-history                                      # recorded screens (append-only)
