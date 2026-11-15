@@ -1,5 +1,23 @@
-# Render.com free web service configuration
+# Render.com web service configuration
 # https://render.com/docs/free
+#
+# NOTE ON PERSISTENCE
+# -------------------
+# The free plan has no persistent disk, so PAL_DATA_DIR points at /tmp/pal and
+# the SQLite database (and any account in it) is recreated on every deploy or
+# restart. That is why the bootstrap account below exists: the operator account
+# is re-seeded from environment variables on each cold start.
+#
+# For durable history, attach a Render Disk and point PAL_DATA_DIR at its mount
+# path (disks require a paid instance type):
+#
+#   disk:
+#     name: pal-data
+#     mountPath: /var/pal
+#     sizeGB: 1
+#   envVars:
+#     - key: PAL_DATA_DIR
+#       value: /var/pal
 
 services:
   - type: web
@@ -8,8 +26,23 @@ services:
     plan: free
     buildCommand: pip install -r requirements.txt
     startCommand: python -m gunicorn --bind 0.0.0.0:$PORT wsgi:app
+    healthCheckPath: /api/health
     envVars:
       - key: PAL_DATA_DIR
         value: /tmp/pal
       - key: PYTHON_VERSION
         value: 3.12.0
+      # Require login. The bootstrap account below is created on first boot so
+      # the operator can sign in without a shell.
+      - key: PAL_AUTH_REQUIRED
+        value: "true"
+      # Secrets are NOT committed. Set these in the Render dashboard
+      # (Environment tab). sync:false means "prompt me for the value".
+      - key: PAL_BOOTSTRAP_EMAIL
+        sync: false
+      - key: PAL_BOOTSTRAP_PASSWORD
+        sync: false
+      # Optional: rotate the bootstrap password on the next boot. Leave unset
+      # (or false) so a redeploy cannot silently reset a live password.
+      - key: PAL_BOOTSTRAP_RESET
+        value: "false"

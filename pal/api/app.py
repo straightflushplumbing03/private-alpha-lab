@@ -20,6 +20,7 @@ from flask import Flask, g, jsonify, request, send_from_directory
 
 from pal.api.dashboard import DashboardService
 from pal.api.services import ResearchService
+from pal.bootstrap import bootstrap_user
 from pal.config import Settings, assert_research_only
 from pal.db import Database
 from pal.logging_setup import configure as configure_logging
@@ -47,6 +48,12 @@ def create_app(db: Database, settings: Settings) -> Flask:
     )
     dashboard = DashboardService(db)
     research = ResearchService(db)
+
+    # Seed the operator account on a hosted deploy (no interactive shell).
+    # No-op unless PAL_BOOTSTRAP_EMAIL and PAL_BOOTSTRAP_PASSWORD are set.
+    boot = bootstrap_user(db)
+    if boot.get("action") not in ("skipped", "exists"):
+        log.warning("bootstrap: %s", boot)
 
     def _extract_token() -> str | None:
         header = request.headers.get("Authorization", "")
