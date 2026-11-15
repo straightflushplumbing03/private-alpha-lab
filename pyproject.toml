@@ -25,7 +25,7 @@ pal = "pal.cli:main"
 packages = [
     "pal", "pal.db", "pal.security", "pal.data", "pal.features",
     "pal.strategies", "pal.backtest", "pal.discovery", "pal.experiments",
-    "pal.paper", "pal.ranking", "pal.api",
+    "pal.paper", "pal.ranking", "pal.api", "pal.catalyst",
 ]
 
 [tool.setuptools.package-data]
@@ -35,3 +35,6 @@ pal = ["web/*.html", "web/*.js", "web/*.css"]
 testpaths = ["tests"]
 addopts = "-q"
 filterwarnings = ["ignore::DeprecationWarning"]
+markers = [
+    "network: live SEC, Yahoo, Nasdaq, or NYSE calls; skipped unless PAL_CATALYST_LIVE=1",
+]

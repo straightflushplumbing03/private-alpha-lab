@@ -93,6 +93,7 @@ python -m pal.cli continuous --name MNQ_cont --contract 1:MNQH24 --contract 2:MN
 python -m pal.cli identity --build-ticker-map --as-of 2026-01-01  # security master from EDGAR
 python -m pal.cli identity --resolve AAPL --as-of 2024-06-01       # which company held a symbol
 python -m pal.cli identity --cik 320193                            # symbol + name history
+python -m pal.cli catalysts --ticker ABCD --start 2024-03-01 --end 2024-04-01
 python -m pal.cli coverage --text                                  # loaded data + unmet capabilities
 python -m pal.cli ingest-history                                   # ingestion manifest (incl. failures)
 python -m pal.cli intraday-plan --symbol AAPL --interval 5m --start 2024-01-01 --end 2024-02-01
