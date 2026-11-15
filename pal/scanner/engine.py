@@ -173,6 +173,8 @@ class ScannerEngine:
             dataset_name=payload.get("dataset_name"),
             source=payload.get("source"),
         )
+        from pal.scanner.reference import enrich_snapshot
+        enrich_snapshot(snap)
         checks = evaluate_checks(snap, self.config)
         blockers = eligibility_blockers(checks)
         absent = missing_inputs(checks)

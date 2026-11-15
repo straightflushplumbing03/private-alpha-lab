@@ -63,7 +63,7 @@ python -m pal.cli serve
 Run the tests:
 
 ```bash
-python -m pytest tests/ -q          # 456 passed, 1 skipped (live catalyst)
+python -m pytest tests/ -q          # 462 passed, 1 skipped (live catalyst)
 python scripts/smoke_test.py        # end-to-end sanity check
 python scripts/verify_platform.py   # safety invariants + HTTP headers
 ```

@@ -153,8 +153,12 @@ alias). Unknown keys raise.
 * Point-in-time float. A missing column is skipped under the default policy
   and the symbol is marked degraded. Strict mode, or the equity-smallcap
   preset, refuses to call that a match.
-* Quotes. Without `bid`/`ask` or `spread`, the spread check is skipped and
-  the symbol is degraded. It stays eligible unless strict mode is on.
+* Quotes. Without `bid`/`ask` on the bars, the spread check uses an Alpaca
+  IEX quote when both Alpaca keys are set, and skips when they are not.
+* Float. Without a `float` column, the float check uses the Finnhub free
+  profile when `FINNHUB_API_KEY` is set (free float if the payload has it,
+  otherwise shares outstanding, labelled on the snapshot). It skips when
+  the key is unset.
 * Premarket volume, when the bars are regular-session only and carry no
   column. That required check then fails closed, with the reason on the row.
 * Catalysts as a scan filter. `pal.catalyst` detects filings, recent headlines,
