@@ -247,6 +247,10 @@ class ScannerConfig:
     moving_average: MovingAverageSpec = MovingAverageSpec()
     previous_day_high: PreviousDayHighSpec = PreviousDayHighSpec()
     opening_range: OpeningRangeSpec = OpeningRangeSpec()
+    # When true, a symbol with any missing check input is not eligible.
+    # Default false keeps today's behaviour: a preferred check with no data
+    # (float, quotes) is reported as degraded and does not by itself exclude.
+    strict_missing: bool = False
 
     def __post_init__(self) -> None:
         for spec in self._specs():
@@ -267,10 +271,56 @@ class ScannerConfig:
             raise ValueError("freshness.max_bar_age_minutes must be >= 0")
 
     def _specs(self) -> list[CheckSpec]:
-        return [getattr(self, f.name) for f in fields(self)]
+        return [value for f in fields(self)
+                if isinstance(value := getattr(self, f.name), CheckSpec)]
 
     def to_dict(self) -> dict[str, Any]:
-        return {f.name: _spec_to_dict(getattr(self, f.name)) for f in fields(self)}
+        out: dict[str, Any] = {}
+        for f in fields(self):
+            value = getattr(self, f.name)
+            if isinstance(value, CheckSpec):
+                out[f.name] = _spec_to_dict(value)
+            else:
+                out[f.name] = value
+        return out
+
+    @classmethod
+    def preset(cls, name: str) -> ScannerConfig:
+        """Named screens built from the current checks.
+
+        ``equity-smallcap`` is strict: missing float or premarket volume
+        makes the symbol ineligible. ``equity-liquid`` keeps price above $5
+        and relative volume, and turns off the small-cap inputs. The older
+        futures preset is not here; this scanner has no futures-only checks.
+        """
+        key = (name or "").strip().lower()
+        if key == "default":
+            return cls()
+        off = {
+            "spread": {"enabled": False},
+            "freshness": {"enabled": False},
+            "vwap_reclaim": {"enabled": False},
+            "vwap_rejection": {"enabled": False},
+            "moving_average": {"enabled": False},
+            "previous_day_high": {"enabled": False},
+            "opening_range": {"enabled": False},
+        }
+        if key == "equity-smallcap":
+            return cls.from_mapping({
+                "strict_missing": True,
+                "float_shares": {"mode": "required", "missing": "fail"},
+                **off,
+            })
+        if key == "equity-liquid":
+            return cls.from_mapping({
+                "price": {"min_price": 5.0, "max_price": 100_000.0},
+                "float_shares": {"enabled": False},
+                "premarket_volume": {"enabled": False},
+                "momentum": {"enabled": False},
+                **off,
+            })
+        known = ", ".join(sorted(PRESETS))
+        raise KeyError(f"unknown scan preset: {name}. known: {known}")
 
     @classmethod
     def from_mapping(cls, mapping: Mapping[str, Any] | None,
@@ -299,6 +349,14 @@ class ScannerConfig:
                 kwargs[f.name] = current
                 continue
             updates = data[f.name]
+            if isinstance(current, bool):
+                if isinstance(updates, bool):
+                    kwargs[f.name] = updates
+                elif isinstance(updates, str):
+                    kwargs[f.name] = _parse_bool(updates)
+                else:
+                    raise TypeError(f"{f.name} must be a boolean")
+                continue
             if updates is None:
                 kwargs[f.name] = current
                 continue
@@ -529,8 +587,14 @@ _ENV_PREFIX = {
 }
 
 
+PRESETS = ("default", "equity-smallcap", "equity-liquid")
+
+
 def _mapping_from_env(env: Mapping[str, str]) -> dict[str, Any]:
     mapping: dict[str, Any] = {}
+    raw_strict = env.get("PAL_SCAN_STRICT_MISSING")
+    if raw_strict is not None and str(raw_strict).strip() != "":
+        mapping["strict_missing"] = _parse_bool(str(raw_strict))
 
     def put(section: str, key: str, value: Any) -> None:
         mapping.setdefault(section, {})[key] = value

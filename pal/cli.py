@@ -245,7 +245,14 @@ def cmd_scan(args) -> int:
 
     db = _db()
     svc = ResearchService(db)
-    config = ScannerConfig.from_env()
+    if args.preset:
+        try:
+            config = ScannerConfig.preset(args.preset)
+        except KeyError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+    else:
+        config = ScannerConfig.from_env()
     if args.config:
         config = config.overridden(
             json.loads(Path(args.config).read_text(encoding="utf-8"))
@@ -259,16 +266,42 @@ def cmd_scan(args) -> int:
         dataset_ids=args.dataset,
         as_of=args.as_of,
         universe_as_of=args.universe_as_of,
+        save=bool(args.save),
+        preset=args.preset,
     )
     if args.json:
         print(json.dumps(out, indent=2))
         return 0
     print(out["universe_note"])
-    print(f"scanned {out['n_symbols']} symbols; eligible {out['n_eligible']}")
+    saved = f"  saved {out['scan_id']}" if out.get("scan_id") else ""
+    print(f"scanned {out['n_symbols']} symbols; eligible {out['n_eligible']}; "
+          f"degraded {out['n_degraded']} ({out['status']}){saved}")
     for row in out["results"][: args.top]:
         flag = "eligible" if row["eligible"] else "excluded"
-        blockers = ",".join(row["blockers"]) or "-"
-        print(f"{row['rank']:3d}  {row['score']:8.2f}  {row['symbol']:<8}  {flag:<10}  {blockers}")
+        if row.get("degraded"):
+            flag += "+degraded"
+        missing = ",".join(row.get("missing_inputs") or []) or "-"
+        print(f"{row['rank']:3d}  {row['score']:8.2f}  {row['symbol']:<8}  "
+              f"{flag:<18}  {missing}")
+    return 0
+
+
+def cmd_scan_history(args) -> int:
+    """List saved scans. Research history only; nothing here is an order."""
+    db = _db()
+    svc = ResearchService(db)
+    try:
+        out = svc.scan_history(limit=args.limit, scan_id=args.scan_id)
+    except KeyError:
+        print("scan not found", file=sys.stderr)
+        return 1
+    if args.json or args.scan_id:
+        print(json.dumps(out, indent=2))
+        return 0
+    for row in out["scans"]:
+        print(f"{row['scan_id']}  {row['status']:<9}  "
+              f"eligible={row['n_eligible']}/{row['n_symbols']}  "
+              f"degraded={row['n_degraded']}  preset={row['preset'] or '-'}")
     return 0
 
 
@@ -727,9 +760,19 @@ def build_parser() -> argparse.ArgumentParser:
     sc.add_argument("--universe-as-of", dest="universe_as_of",
                     help="restrict to point-in-time universe members on this date")
     sc.add_argument("--config", help="JSON file of scanner config overrides")
+    sc.add_argument("--preset", choices=["equity-smallcap", "equity-liquid"],
+                    help="named screen; ignores PAL_SCAN_* (strict small-cap, or liquid)")
+    sc.add_argument("--save", action="store_true",
+                    help="append this run to scan history")
     sc.add_argument("--json", action="store_true", help="print the full result as JSON")
     sc.add_argument("--top", type=int, default=50, help="rows to print in the text report")
     sc.set_defaults(func=cmd_scan)
+
+    sh = sub.add_parser("scan-history", help="list saved scanner runs (append-only)")
+    sh.add_argument("--limit", type=int, default=25)
+    sh.add_argument("--scan-id", dest="scan_id", help="print one saved scan")
+    sh.add_argument("--json", action="store_true")
+    sh.set_defaults(func=cmd_scan_history)
 
     b = sub.add_parser("backup", help="back up the database")
     b.add_argument("--keep", type=int, default=10)

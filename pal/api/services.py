@@ -120,13 +120,15 @@ class ResearchService:
         return self.universe.coverage_note()
 
     def scan_market(self, *, config=None, frames=None, dataset_ids=None,
-                    symbols=None, as_of=None, universe_as_of=None) -> dict:
+                    symbols=None, as_of=None, universe_as_of=None,
+                    save: bool = False, preset: str | None = None) -> dict:
         """Rank symbols with the research scanner.
 
         Reads stored bars (or caller-supplied frames). Does not fetch and
-        does not place orders.
+        does not place orders. ``save`` appends the run to scan history.
         """
         from pal.scanner import ScannerConfig, ScannerEngine
+        from pal.scanner.store import ScanStore
 
         if isinstance(config, dict):
             cfg = ScannerConfig.from_env().overridden(config)
@@ -135,13 +137,28 @@ class ResearchService:
         else:
             cfg = config
         engine = ScannerEngine(cfg, data=self.data, universe=self.universe)
-        return engine.scan(
+        payload = engine.scan(
             frames=frames,
             dataset_ids=dataset_ids,
             symbols=symbols,
             as_of=as_of,
             universe_as_of=universe_as_of,
         ).to_dict()
+        if save:
+            payload["scan_id"] = ScanStore(self.db).record(payload, preset=preset)
+        return payload
+
+    def scan_history(self, *, limit: int = 25, scan_id: str | None = None) -> dict:
+        """List saved scans, or one scan including its symbol results."""
+        from pal.scanner.store import ScanStore
+
+        store = ScanStore(self.db)
+        if scan_id:
+            found = store.get(scan_id)
+            if found is None:
+                raise KeyError(scan_id)
+            return found
+        return {"scans": store.recent(limit)}
 
     # -- strategies ------------------------------------------------------
     def strategies(self) -> list[dict]:

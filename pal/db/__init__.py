@@ -235,6 +235,43 @@ CREATE TABLE IF NOT EXISTS event_log (
     detail TEXT
 );
 
+-- One row per saved scanner run. Research record only: nothing here is an
+-- order. Rows are append-only (see TRIGGERS).
+CREATE TABLE IF NOT EXISTS scans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scan_id TEXT NOT NULL UNIQUE,
+    scanned_at TEXT NOT NULL,
+    as_of TEXT,
+    preset TEXT,
+    status TEXT NOT NULL,
+    strict_missing INTEGER NOT NULL DEFAULT 0,
+    n_symbols INTEGER NOT NULL,
+    n_eligible INTEGER NOT NULL,
+    n_degraded INTEGER NOT NULL,
+    config_json TEXT NOT NULL,
+    universe_note TEXT,
+    git_commit TEXT,
+    software_version TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Per-symbol outcome of a saved scan. Append-only with the parent run.
+CREATE TABLE IF NOT EXISTS scan_results (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scan_id TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    rank INTEGER,
+    eligible INTEGER NOT NULL,
+    degraded INTEGER NOT NULL,
+    score REAL NOT NULL,
+    missing_inputs_json TEXT NOT NULL,
+    blockers_json TEXT NOT NULL,
+    checks_json TEXT NOT NULL,
+    dataset_id INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_scan_results_scan ON scan_results (scan_id);
+
 -- LDMS signal journal. Append-only record of every LDMS setup the detectors
 -- produced, whether or not a trade was taken, so "no trade" decisions and
 -- skipped setups are preserved as research evidence rather than discarded.
@@ -470,6 +507,30 @@ CREATE TRIGGER IF NOT EXISTS ldms_signals_no_update
 BEFORE UPDATE ON ldms_signals
 BEGIN
     SELECT RAISE(ABORT, 'the LDMS signal journal is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS scans_no_delete
+BEFORE DELETE ON scans
+BEGIN
+    SELECT RAISE(ABORT, 'scan history is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS scans_no_update
+BEFORE UPDATE ON scans
+BEGIN
+    SELECT RAISE(ABORT, 'scan history is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS scan_results_no_delete
+BEFORE DELETE ON scan_results
+BEGIN
+    SELECT RAISE(ABORT, 'scan results are append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS scan_results_no_update
+BEFORE UPDATE ON scan_results
+BEGIN
+    SELECT RAISE(ABORT, 'scan results are append-only');
 END;
 """
 
