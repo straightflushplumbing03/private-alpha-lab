@@ -69,6 +69,23 @@ never as a pass. Classifications: `A+` (>= 90), `A` (>= 80), `watchlist`
 (>= 75), `reject` (< 75). `unweighted_rule_set()` provides an equal-weight
 comparison so the weighting scheme itself can be challenged.
 
+These weights and cutoffs are the constants in `pal/ldms/scoring.py`
+(`DEFAULT_WEIGHTS`, `A_PLUS`, `A_CLASS`, `WATCHLIST`). That module is the
+single source of truth for `pal/ranking/setups.py`. The code on Main had
+drifted (A+ at 85, no A class, weights 15/15/20/15/10/10/10/5). PR #9 names
+the 100-point score and does not state these numbers, so the table above was
+kept and the code was brought back to it.
+
+`A+` also requires the verified-catalyst award. A total that still reaches 90
+without that award (the other weights sum to 90) is classified `A`. The same
+rule is applied by the per-symbol ranker. `relative_volume` and
+`relative_strength` are both listed by `score_setup` so an ablation can see
+each one. The ranker counts only the higher award when both are positive.
+
+The VWAP weight key is `vwap_confirmation`. `score_setup` records that
+component as `vwap_confirmed`. The setup ranker treats the two names as the
+same component.
+
 ## Risk (`pal/ldms/risk.py`)
 
 `position_size` sizes by a fixed fractional risk and enforces a notional cap.
@@ -122,5 +139,7 @@ journal.
   rejections rather than deleting them.
 - No historical result is fabricated, and in-sample figures are never presented
   as out-of-sample.
-- A catalyst feed is not available, so `verified_catalyst` is reported as
-  missing, never as satisfied.
+- When no `CatalystEvent` list is supplied, `verified_catalyst` is missing
+  and scores zero. A verified, non-promotional event that is usable at the
+  bar time satisfies it. An unverified event, a promotional event, or an
+  event first seen after the bar does not.

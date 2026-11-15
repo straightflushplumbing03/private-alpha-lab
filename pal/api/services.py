@@ -310,6 +310,25 @@ class ResearchService:
             "validated": [r.to_dict() for r in validated(ranked)[:limit]],
         }
 
+    def rank_setups(self, scan, *, catalysts=None, ldms_by_symbol=None,
+                    config=None) -> dict:
+        """Rank a scanner payload with catalyst events and LDMS components.
+
+        ``scan`` is a scanner ``ScanResult`` or the dict from its
+        ``to_dict()``. This does not place orders. Strategy ranking stays on
+        :meth:`ranking`.
+        """
+        from pal.ranking.setups import rank_scan
+
+        ranked, skipped = rank_scan(
+            scan, catalysts=catalysts, ldms_by_symbol=ldms_by_symbol, config=config)
+        return {
+            "live_trading": False,
+            "note": "Setup ranks are research scores. They do not place orders.",
+            "skipped": skipped,
+            "ranked": [row.to_dict() for row in ranked],
+        }
+
     # -- LDMS ------------------------------------------------------------
     def ldms(self, *, dataset_id: int | None = None) -> dict:
         from pal.ldms.service import LDMSResearch
