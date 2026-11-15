@@ -173,7 +173,8 @@ def main() -> int:
         "SELECT name FROM sqlite_master WHERE type='trigger'")}
     required_triggers = {"trades_no_delete", "provider_usage_no_delete",
                          "event_log_no_delete", "forward_observations_no_delete",
-                         "dataset_versions_no_delete", "ldms_signals_no_delete"}
+                         "dataset_versions_no_delete", "ldms_signals_no_delete",
+                         "scans_no_delete", "scan_results_no_delete"}
     report["research_integrity"] = {
         "features_checked": la["features_checked"],
         "lookahead_clean": la["clean"],

@@ -145,8 +145,14 @@ class LDMSResearch:
         sel = select_for_frame(f)
         return {"available": True, "dataset_id": dataset_id, **sel}
 
-    def setup_score(self, dataset_id: int) -> dict:
-        """Score the most recent bar's setup from measurable inputs."""
+    def setup_score(self, dataset_id: int, *, catalysts=None) -> dict:
+        """Score the most recent bar's setup from measurable inputs.
+
+        ``catalysts`` is a sequence of :class:`pal.contracts.CatalystEvent`.
+        ``None`` leaves ``verified_catalyst`` missing. A sequence is a real
+        observation: the component is awarded only for a verified,
+        non-promotional event that was usable at the last bar.
+        """
         frame = self.data.load_frame(dataset_id)
         if frame is None or frame.empty:
             return {"available": False, "reason": "dataset not found or empty"}
@@ -189,6 +195,12 @@ class LDMSResearch:
         vwap_conf = None
         if "vwap" in f.columns and pd.notna(last.get("vwap")):
             vwap_conf = bool(float(last["close"]) > float(last["vwap"]))
+        meta = self.data.get_dataset(dataset_id)
+        symbol = None if meta is None else meta.get("symbol")
+        as_of = str(last["ts"]) if "ts" in getattr(last, "index", ()) else None
+        from pal.ranking.setups import catalyst_inputs
+        catalyst_flag, catalyst_ids = catalyst_inputs(
+            catalysts, symbol=None if symbol is None else str(symbol), as_of=as_of)
         score = score_setup(
             htf_aligned=bool(up.iloc[i]) if up is not None else None,
             sweep_quality=sweep_quality,
@@ -197,13 +209,14 @@ class LDMSResearch:
             vwap_confirmed=vwap_conf,
             relative_volume=rvol,
             relative_strength=rs,
-            catalyst_verified=None,  # no free catalyst feed: recorded as missing
+            catalyst_verified=catalyst_flag,
         )
         return {"available": True, "dataset_id": dataset_id, **score.to_dict(),
                 "inputs": {"sweep_quality": sweep_quality, "displacement": has_disp,
                            "fvg_ob_confluence": conf, "relative_volume": rvol,
                            "relative_strength": rs, "vwap_confirmed": vwap_conf,
-                           "catalyst_verified": None}}
+                           "catalyst_verified": catalyst_flag,
+                           "catalyst_event_ids": catalyst_ids}}
 
     # -- risk ------------------------------------------------------------
     def risk_view(self) -> dict:

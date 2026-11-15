@@ -63,7 +63,7 @@ python -m pal.cli serve
 Run the tests:
 
 ```bash
-python -m pytest tests/ -q          # 359 passed, 1 skipped (live catalyst)
+python -m pytest tests/ -q          # 368 passed, 1 skipped (live catalyst)
 python scripts/smoke_test.py        # end-to-end sanity check
 python scripts/verify_platform.py   # safety invariants + HTTP headers
 ```
@@ -88,6 +88,9 @@ python -m pal.cli invalidate --run-id R --reason "..." # invalidate (keeps the r
 python -m pal.cli budget                     # provider spend and caps
 python -m pal.cli rank                       # rank all stored experiments
 python -m pal.cli scan                       # rank stored equities (no orders)
+python -m pal.cli scan --save                # append the run to scan history
+python -m pal.cli scan --preset equity-smallcap  # strict: missing float/premarket is not a match
+python -m pal.cli scan-history               # list saved scans
 python -m pal.cli futures --root MNQ --start 2024-01-01 --end 2024-12-31  # contract specs + rolls
 python -m pal.cli lookahead --dataset N      # audit features for look-ahead leakage
 python -m pal.cli universe --csv file.csv    # load point-in-time universe membership
