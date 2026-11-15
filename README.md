@@ -24,6 +24,7 @@ measures, and **paper-trades** the survivors.
 | 6. Paper trading simulator | working | `pal/paper/` |
 | 7. Strategy ranking | working | `pal/ranking/` |
 | 8. Security, auth, backups, logging | working | `pal/security/`, `pal/db/`, `pal/logging_setup.py` |
+| 9. US equities scanner | working | `pal/scanner/` |
 
 Every experiment is stored, including ones that produced no trades or lost
 money. Nothing is deleted, and in-sample results are never presented as
@@ -61,7 +62,7 @@ python -m pal.cli serve
 Run the tests:
 
 ```bash
-python -m pytest tests/ -q          # 240 tests
+python -m pytest tests/ -q          # 310 passed, 1 skipped (live catalyst)
 python scripts/smoke_test.py        # end-to-end sanity check
 python scripts/verify_platform.py   # safety invariants + HTTP headers
 ```
@@ -85,6 +86,7 @@ python -m pal.cli history                    # experiment counts + full search h
 python -m pal.cli invalidate --run-id R --reason "..." # invalidate (keeps the record)
 python -m pal.cli budget                     # provider spend and caps
 python -m pal.cli rank                       # rank all stored experiments
+python -m pal.cli scan                       # rank stored equities (no orders)
 python -m pal.cli futures --root MNQ --start 2024-01-01 --end 2024-12-31  # contract specs + rolls
 python -m pal.cli lookahead --dataset N      # audit features for look-ahead leakage
 python -m pal.cli universe --csv file.csv    # load point-in-time universe membership

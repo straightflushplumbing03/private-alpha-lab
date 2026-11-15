@@ -27,6 +27,7 @@ pal/
   experiments/         experiment/trade persistence
   paper/               paper-trading simulator
   ranking/             multi-measure scoring
+  scanner/             US equities screen (research only; no orders)
 
   api/                 ResearchService, DashboardService, Flask app
   web/                 dashboard HTML/CSS/JS
