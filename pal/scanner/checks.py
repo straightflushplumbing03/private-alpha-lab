@@ -79,7 +79,7 @@ def evaluate_checks(snapshot: SymbolSnapshot, config: ScannerConfig) -> list[Che
             score_mode="gate",
             weight=1.0,
             reason=snapshot.data_error,
-            details={},
+            details={"missing": True},
         )]
     results = []
     for check in build_checks(config):
@@ -116,6 +116,25 @@ def score_checks(results: list[CheckResult]) -> float:
         base = 0.0
     bonus = sum(c.weight for c in results if c.score_mode == "bonus" and c.status == "pass")
     return round(base + bonus, 6)
+
+
+def missing_inputs(results: list[CheckResult]) -> list[str]:
+    """Enabled checks whose input was absent.
+
+    A check that does not apply (freshness with no ``as_of``) is not missing.
+    Disabled checks are not listed. The caller decides whether a missing input
+    blocks eligibility; by default it does not.
+    """
+    names: list[str] = []
+    for check in results:
+        if not check.enabled:
+            continue
+        details = check.details or {}
+        if details.get("not_applicable"):
+            continue
+        if details.get("missing"):
+            names.append(check.name)
+    return names
 
 
 def eligibility_blockers(results: list[CheckResult]) -> list[str]:

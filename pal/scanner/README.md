@@ -51,6 +51,27 @@ reported and do not move the score. A symbol is eligible when every enabled
 required check passed or was explicitly skipped. Results are ordered by
 eligibility, then score, then symbol.
 
+If an enabled check cannot run because its input is absent, the symbol is
+**degraded** and `missing_inputs` names those checks. The flag does not change
+eligibility unless `strict_missing` is on (default off). Strict mode is how a
+small-cap screen refuses a match that has no float or no premarket volume.
+Freshness with no `as_of` does not count: that check does not apply.
+`PAL_SCAN_STRICT_MISSING=true` turns strict mode on.
+
+`--preset equity-smallcap` is that strict screen (float is required; quote and
+structure checks are off). `--preset equity-liquid` keeps price above $5 and
+relative volume, and turns the small-cap inputs off. There is no futures
+preset; this scanner has no futures-only checks.
+
+```bash
+python -m pal.cli scan --save
+python -m pal.cli scan --preset equity-smallcap --save
+python -m pal.cli scan-history
+```
+
+`--save` appends the run and each symbol to `scans` / `scan_results`. Those
+tables are append-only. A scan without `--save` is not stored.
+
 ## Defaults
 
 | Check | Kind | Mode | Missing | Score | Rule |
@@ -122,15 +143,18 @@ Thresholds include `PAL_SCAN_PRICE_MIN`, `PAL_SCAN_PRICE_MAX`,
 `PAL_SCAN_RVOL_LOOKBACK`, `PAL_SCAN_MOMENTUM_MIN`, `PAL_SCAN_MOMENTUM_MAX`,
 `PAL_SCAN_SPREAD_ABS`, `PAL_SCAN_SPREAD_PCT` (fraction of mid),
 `PAL_SCAN_ORB_WINDOW`, `PAL_SCAN_MA_PERIODS` (`9,20`),
-`PAL_SCAN_FRESHNESS_MINUTES`.
+`PAL_SCAN_FRESHNESS_MINUTES`, `PAL_SCAN_STRICT_MISSING`.
 
 In a mapping, the float section is `float_shares` (`float` is accepted as an
 alias). Unknown keys raise.
 
 ## Data the scan cannot invent
 
-* Point-in-time float. A missing column is skipped under the default policy.
-* Quotes. Without `bid`/`ask` or `spread`, the spread check is skipped.
+* Point-in-time float. A missing column is skipped under the default policy
+  and the symbol is marked degraded. Strict mode, or the equity-smallcap
+  preset, refuses to call that a match.
+* Quotes. Without `bid`/`ask` or `spread`, the spread check is skipped and
+  the symbol is degraded. It stays eligible unless strict mode is on.
 * Premarket volume, when the bars are regular-session only and carry no
   column. That required check then fails closed, with the reason on the row.
 * Catalysts as a scan filter. `pal.catalyst` detects filings, recent headlines,
@@ -138,4 +162,5 @@ alias). Unknown keys raise.
 * A full intraday history. The opening range needs bars at least as fine as
   the window.
 
-Scans are not written to the database. Save the JSON if you need a record.
+A scan is stored only when you pass `--save` (or `scan_market(..., save=True)`).
+The saved rows cannot be updated or deleted.
