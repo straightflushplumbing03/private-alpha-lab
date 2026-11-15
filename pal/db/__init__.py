@@ -235,6 +235,66 @@ CREATE TABLE IF NOT EXISTS event_log (
     detail TEXT
 );
 
+-- One row per saved scanner run. Research record only: nothing here is an
+-- order. Rows are append-only (see TRIGGERS).
+CREATE TABLE IF NOT EXISTS scans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scan_id TEXT NOT NULL UNIQUE,
+    scanned_at TEXT NOT NULL,
+    as_of TEXT,
+    preset TEXT,
+    status TEXT NOT NULL,
+    strict_missing INTEGER NOT NULL DEFAULT 0,
+    n_symbols INTEGER NOT NULL,
+    n_eligible INTEGER NOT NULL,
+    n_degraded INTEGER NOT NULL,
+    config_json TEXT NOT NULL,
+    universe_note TEXT,
+    git_commit TEXT,
+    software_version TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Per-symbol outcome of a saved scan. Append-only with the parent run.
+CREATE TABLE IF NOT EXISTS scan_results (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scan_id TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    rank INTEGER,
+    eligible INTEGER NOT NULL,
+    degraded INTEGER NOT NULL,
+    score REAL NOT NULL,
+    missing_inputs_json TEXT NOT NULL,
+    blockers_json TEXT NOT NULL,
+    checks_json TEXT NOT NULL,
+    dataset_id INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_scan_results_scan ON scan_results (scan_id);
+
+-- LDMS signal journal. Append-only record of every LDMS setup the detectors
+-- produced, whether or not a trade was taken, so "no trade" decisions and
+-- skipped setups are preserved as research evidence rather than discarded.
+CREATE TABLE IF NOT EXISTS ldms_signals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    dataset_id INTEGER REFERENCES datasets(id),
+    symbol TEXT,
+    strategy_key TEXT,
+    family TEXT,
+    direction INTEGER,
+    environment TEXT,
+    score REAL,
+    classification TEXT,
+    decision TEXT,
+    entry_price REAL,
+    stop_price REAL,
+    target_price REAL,
+    planned_rr REAL,
+    detail_json TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS schema_meta (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -343,7 +403,10 @@ CREATE TABLE IF NOT EXISTS corporate_actions (
 -- append-only so a screen cannot be re-run under different criteria and passed
 -- off as the same result. Matched/degraded symbols are stored as JSON so the
 -- report can be reconstructed without re-reading the bars.
-CREATE TABLE IF NOT EXISTS scans (
+-- Distinct from `scans` (the market scanner): a scan ranks symbols against the
+-- scanner's configured checks; a screen evaluates declarative criteria over
+-- loaded bars. Both are append-only research records.
+CREATE TABLE IF NOT EXISTS screens (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     scan_id TEXT NOT NULL UNIQUE,
     preset TEXT,
@@ -459,16 +522,52 @@ BEGIN
     SELECT RAISE(ABORT, 'dataset provenance history is append-only');
 END;
 
+CREATE TRIGGER IF NOT EXISTS ldms_signals_no_delete
+BEFORE DELETE ON ldms_signals
+BEGIN
+    SELECT RAISE(ABORT, 'the LDMS signal journal is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS ldms_signals_no_update
+BEFORE UPDATE ON ldms_signals
+BEGIN
+    SELECT RAISE(ABORT, 'the LDMS signal journal is append-only');
+END;
+
 CREATE TRIGGER IF NOT EXISTS scans_no_delete
 BEFORE DELETE ON scans
 BEGIN
-    SELECT RAISE(ABORT, 'scan records are append-only and cannot be deleted');
+    SELECT RAISE(ABORT, 'scan history is append-only');
 END;
 
 CREATE TRIGGER IF NOT EXISTS scans_no_update
 BEFORE UPDATE ON scans
 BEGIN
-    SELECT RAISE(ABORT, 'scan records are append-only and cannot be modified');
+    SELECT RAISE(ABORT, 'scan history is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS scan_results_no_delete
+BEFORE DELETE ON scan_results
+BEGIN
+    SELECT RAISE(ABORT, 'scan results are append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS scan_results_no_update
+BEFORE UPDATE ON scan_results
+BEGIN
+    SELECT RAISE(ABORT, 'scan results are append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS screens_no_delete
+BEFORE DELETE ON screens
+BEGIN
+    SELECT RAISE(ABORT, 'screen history is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS screens_no_update
+BEFORE UPDATE ON screens
+BEGIN
+    SELECT RAISE(ABORT, 'screen history is append-only');
 END;
 """
 

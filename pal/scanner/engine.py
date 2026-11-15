@@ -20,6 +20,7 @@ from pal.scanner.checks import (
     CheckResult,
     eligibility_blockers,
     evaluate_checks,
+    missing_inputs,
     score_checks,
 )
 from pal.scanner.config import ScannerConfig
@@ -57,12 +58,16 @@ class SymbolResult:
     blockers: list[str]
     dataset_id: int | None = None
     rank: int | None = None
+    degraded: bool = False
+    missing_inputs: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
             "rank": self.rank,
             "symbol": self.symbol,
             "eligible": self.eligible,
+            "degraded": self.degraded,
+            "missing_inputs": list(self.missing_inputs),
             "score": self.score,
             "blockers": list(self.blockers),
             "dataset_id": self.dataset_id,
@@ -81,6 +86,8 @@ class ScanResult:
     scanned_at: str
     n_symbols: int
     n_eligible: int
+    n_degraded: int = 0
+    status: str = "ok"
     limitations: tuple[str, ...] = field(default=LIMITATIONS)
     scanner_version: str = SCANNER_VERSION
 
@@ -89,8 +96,10 @@ class ScanResult:
             "scanner_version": self.scanner_version,
             "scanned_at": self.scanned_at,
             "as_of": self.as_of,
+            "status": self.status,
             "n_symbols": self.n_symbols,
             "n_eligible": self.n_eligible,
+            "n_degraded": self.n_degraded,
             "universe_note": self.universe_note,
             "limitations": list(self.limitations),
             "config": self.config,
@@ -140,6 +149,7 @@ class ScannerEngine:
         results.sort(key=lambda row: (not row.eligible, -row.score, row.symbol))
         for index, row in enumerate(results, start=1):
             row.rank = index
+        n_degraded = sum(1 for row in results if row.degraded)
         return ScanResult(
             results=results,
             config=self.config.to_dict(),
@@ -148,6 +158,8 @@ class ScannerEngine:
             scanned_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             n_symbols=len(results),
             n_eligible=sum(1 for row in results if row.eligible),
+            n_degraded=n_degraded,
+            status="degraded" if n_degraded else "ok",
         )
 
     def _evaluate(self, symbol: str, payload: dict, as_of: pd.Timestamp | None
@@ -163,9 +175,16 @@ class ScannerEngine:
         )
         checks = evaluate_checks(snap, self.config)
         blockers = eligibility_blockers(checks)
+        absent = missing_inputs(checks)
+        if self.config.strict_missing:
+            for name in absent:
+                if name not in blockers:
+                    blockers.append(name)
         return SymbolResult(
             symbol=snap.symbol,
             eligible=not blockers,
+            degraded=bool(absent),
+            missing_inputs=absent,
             score=score_checks(checks),
             checks=checks,
             snapshot=snap.to_dict(),

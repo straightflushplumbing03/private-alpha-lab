@@ -15,6 +15,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Iterable
 
+import numpy as np
 import pandas as pd
 
 from pal.backtest.costs import CostModel, apply_fill
@@ -58,6 +59,8 @@ class PaperPosition:
     entry_ts: str
     quantity: float
     bars_held: int = 0
+    stop_level: float | None = None
+    target_level: float | None = None
 
 
 @dataclass
@@ -68,6 +71,7 @@ class PaperRunResult:
     realized_pnl: float = 0.0
     closed_trades: int = 0
     starting_equity: float = 100_000.0
+    warnings: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -77,6 +81,7 @@ class PaperRunResult:
             "realized_pnl": self.realized_pnl,
             "closed_trades": self.closed_trades,
             "starting_equity": self.starting_equity,
+            "warnings": list(self.warnings),
         }
 
 
@@ -106,6 +111,27 @@ class PaperTrader:
         realized = 0.0
         closed = 0
 
+        # Structural risk levels (a feature holding a price), read at the signal
+        # bar so they match the backtest engine exactly.
+        stop_arr = feats[spec.stop_feature].to_numpy(dtype=float) if (
+            spec.stop_feature and spec.stop_feature in feats.columns) else None
+        target_arr = feats[spec.target_feature].to_numpy(dtype=float) if (
+            spec.target_feature and spec.target_feature in feats.columns) else None
+
+        def structural(spec_feature_arr, i, entry, losing_side):
+            if spec_feature_arr is None:
+                return None
+            level = spec_feature_arr[i]
+            if not np.isfinite(level) or level <= 0:
+                return None
+            if losing_side and ((direction > 0 and level >= entry) or
+                                (direction < 0 and level <= entry)):
+                return None
+            if not losing_side and ((direction > 0 and level <= entry) or
+                                    (direction < 0 and level >= entry)):
+                return None
+            return float(level)
+
         i = 0
         n = len(frame)
         while i < n - 1:
@@ -114,8 +140,25 @@ class PaperTrader:
                     fill_ts = str(ts[i + 1])
                     raw = open_[i + 1]
                     fill = apply_fill(raw, direction, +1 if direction > 0 else -1, cost)
+                    s_level = structural(stop_arr, i, fill, losing_side=True)
+                    t_level = structural(target_arr, i, fill, losing_side=False)
+                    if spec.stop_feature and s_level is None:
+                        i += 1
+                        continue  # no structural stop -> no trade (as in backtest)
+                    if spec.target_feature and t_level is None:
+                        i += 1
+                        continue
+                    if (spec.min_reward_risk is not None and s_level is not None
+                            and t_level is not None):
+                        risk = abs(fill - s_level)
+                        reward = abs(t_level - fill)
+                        if risk <= 0 or (reward / risk) < spec.min_reward_risk:
+                            i += 1
+                            continue
                     pos = PaperPosition(direction=direction, entry_price=fill,
                                         entry_ts=fill_ts, quantity=execution.quantity)
+                    pos.stop_level = s_level
+                    pos.target_level = t_level
                     orders.append({
                         "symbol": symbol, "side": "buy" if direction > 0 else "sell",
                         "quantity": execution.quantity, "signal_ts": str(ts[i]),
@@ -127,14 +170,12 @@ class PaperTrader:
                     })
             else:
                 pos.bars_held += 1
-                stop = spec.stop_loss_pct
-                target = spec.take_profit_pct
-                stop_price = None
-                target_price = None
-                if stop:
-                    stop_price = pos.entry_price * (1 - stop * pos.direction)
-                if target:
-                    target_price = pos.entry_price * (1 + target * pos.direction)
+                stop_price = pos.stop_level
+                target_price = pos.target_level
+                if stop_price is None and spec.stop_loss_pct:
+                    stop_price = pos.entry_price * (1 - spec.stop_loss_pct * pos.direction)
+                if target_price is None and spec.take_profit_pct:
+                    target_price = pos.entry_price * (1 + spec.take_profit_pct * pos.direction)
 
                 exit_raw = None
                 reason = None
@@ -192,14 +233,22 @@ class PaperTrader:
             })
 
         run_id = f"paper_{uuid.uuid4().hex[:16]}"
-        self._persist(run_id, spec, dataset_id, execution, equity_curve, orders)
+        from pal.data.float_pit import float_backtest_warning
+        warning = float_backtest_warning(frame, spec.required_features)
+        self._persist(run_id, spec, dataset_id, execution, equity_curve, orders,
+                      float_warning=warning)
         return PaperRunResult(run_id=run_id, orders=orders, equity_curve=equity_curve,
                               realized_pnl=round(realized, 6), closed_trades=closed,
-                              starting_equity=execution.starting_equity)
+                              starting_equity=execution.starting_equity,
+                              warnings=[warning] if warning else [])
 
-    def _persist(self, run_id, spec, dataset_id, execution, equity_curve, orders) -> None:
+    def _persist(self, run_id, spec, dataset_id, execution, equity_curve, orders,
+                 float_warning: str | None = None) -> None:
         payload = execution.to_dict()
         payload["mode"] = "historical_replay"
+        if float_warning:
+            payload["float_warning"] = float_warning
+            payload["float_point_in_time"] = False
         with self.db.connect() as conn:
             cur = conn.execute(
                 """INSERT INTO paper_runs

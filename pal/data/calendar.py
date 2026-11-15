@@ -1,30 +1,37 @@
 """Exchange sessions and calendars.
 
-Session definitions are explicit and timezone-normalised to UTC. They exist so
-that completeness is computed against a real trading calendar instead of a naive
-24/7 grid, which would report every overnight and weekend as "missing".
-
-This is a small, honest calendar: it covers regular and extended equity sessions
-and the CME index-futures session, and it knows US market holidays for a bounded
-range. It is not a substitute for a licensed exchange calendar and says so.
+Session windows are computed in America/New_York by :mod:`pal.data.sessions`
+so daylight-saving time and early closes are not a fixed UTC offset. Holiday
+dates prefer ``exchange_calendars`` and fall back to a bounded list when that
+package is absent. This is still not a licensed exchange calendar.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
+from pal.data.sessions import is_us_market_holiday, named_windows
+
 
 @dataclass(frozen=True)
 class Session:
     name: str
-    start_hour: int      # UTC hour the session opens
+    start_hour: int      # legacy UTC hour; named sessions ignore this
     start_minute: int
-    end_hour: int        # UTC hour the session closes
+    end_hour: int
     end_minute: int
     weekdays_only: bool = True
 
     def windows(self, start: str, end: str) -> list[tuple[str, str]]:
-        """Return UTC (start_iso, end_iso) windows for each open day in range."""
+        """Return UTC (start_iso, end_iso) windows for each open day in range.
+
+        Known session names are delegated to ``pal.data.sessions``, which
+        builds the window in America/New_York. Unknown names keep the original
+        fixed-UTC behaviour for callers that constructed a custom session.
+        """
+        named = named_windows(self.name, start, end)
+        if named is not None:
+            return named
         d0 = _parse_date(start)
         d1 = _parse_date(end)
         out: list[tuple[str, str]] = []
@@ -42,13 +49,11 @@ class Session:
         return out
 
 
-# UTC windows. US equities regular session is 13:30-20:00 UTC (09:30-16:00 ET).
+# Names select the clock in pal.data.sessions. The hour fields are unused for
+# these named sessions; they remain so older callers can still read them.
 EQUITY_REGULAR = Session("equity_regular", 13, 30, 20, 0)
-# Premarket from 08:00 UTC (04:00 ET) to the open.
 EQUITY_PREMARKET = Session("equity_premarket", 8, 0, 13, 30)
-# After-hours to 00:00 UTC.
 EQUITY_AFTERHOURS = Session("equity_afterhours", 20, 0, 23, 59)
-# CME index futures (MNQ/MES/NQ/ES) trade nearly around the clock Sun-Fri.
 FUTURES_CME = Session("cme_index", 0, 0, 23, 59, weekdays_only=False)
 
 SESSIONS = {
@@ -57,27 +62,6 @@ SESSIONS = {
     "equity_afterhours": EQUITY_AFTERHOURS,
     "futures_cme": FUTURES_CME,
 }
-
-
-# US market holidays (observed). Bounded, explicit, and incomplete by design.
-_US_HOLIDAYS = {
-    # 2023
-    "2023-01-02", "2023-01-16", "2023-02-20", "2023-04-07", "2023-05-29",
-    "2023-06-19", "2023-07-04", "2023-09-04", "2023-11-23", "2023-12-25",
-    # 2024
-    "2024-01-01", "2024-01-15", "2024-02-19", "2024-03-29", "2024-05-27",
-    "2024-06-19", "2024-07-04", "2024-09-02", "2024-11-28", "2024-12-25",
-    # 2025
-    "2025-01-01", "2025-01-20", "2025-02-17", "2025-04-18", "2025-05-26",
-    "2025-06-19", "2025-07-04", "2025-09-01", "2025-11-27", "2025-12-25",
-    # 2026
-    "2026-01-01", "2026-01-19", "2026-02-16", "2026-04-03", "2026-05-25",
-    "2026-06-19", "2026-07-03", "2026-09-07", "2026-11-26", "2026-12-25",
-}
-
-
-def is_us_market_holiday(day: date) -> bool:
-    return day.strftime("%Y-%m-%d") in _US_HOLIDAYS
 
 
 def sessions_for(asset_class: str, session: str | None = None,

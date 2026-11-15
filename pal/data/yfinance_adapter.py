@@ -127,6 +127,7 @@ class YfinanceAdapter:
             flt = self._fetch_float(yf, ticker)
             if flt is not None:
                 frame["float"] = float(flt)
+                frame["float_point_in_time"] = 0
                 limitations.append(
                     "Float is the CURRENT value from Yahoo, applied to every bar; "
                     "it is not point-in-time and is wrong for historical bars "
@@ -251,16 +252,27 @@ class YfinanceAdapter:
 
     @staticmethod
     def _add_premarket_column(frame: pd.DataFrame) -> pd.DataFrame:
+        """Tag per-bar premarket volume and the causal session cumulative.
+
+        ``premarket_volume`` stays the bar's own premarket volume (0 outside
+        04:00–09:30 America/New_York) because callers sum that column.
+        ``premarket_volume_cum`` is the running sum of those bars within the
+        session as of this bar. Later premarket bars are not included.
+        """
+        from pal.data.sessions import PREMARKET_OPEN, REGULAR_OPEN, minute_et, session_id
+
         ts = pd.to_datetime(frame["ts"], utc=True)
-        # US premarket is 04:00-09:30 America/New_York. Use a fixed offset
-        # approximation: 08:00-13:30 UTC during DST, 09:00-14:30 UTC otherwise.
-        # Yahoo already returned extended bars; we only tag premarket volume.
-        et = ts.dt.tz_convert("America/New_York")
-        minutes = et.dt.hour * 60 + et.dt.minute
-        premarket = (minutes >= 4 * 60) & (minutes < 9 * 60 + 30)
+        minutes = minute_et(ts)
+        premarket = (minutes >= PREMARKET_OPEN) & (minutes < REGULAR_OPEN)
         frame = frame.copy()
-        frame["premarket_volume"] = np.where(
-            premarket.to_numpy(), frame["volume"].to_numpy(), 0.0)
+        per_bar = np.where(premarket.to_numpy(), frame["volume"].to_numpy(dtype=float), 0.0)
+        frame["premarket_volume"] = per_bar
+        frame["premarket_volume_cum"] = (
+            pd.Series(per_bar, index=frame.index)
+            .groupby(session_id(ts).to_numpy())
+            .cumsum()
+            .to_numpy()
+        )
         return frame
 
     @staticmethod

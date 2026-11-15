@@ -266,11 +266,97 @@ function renderPaper(paper) {
     ], fwdRuns, {empty: 'No forward observations recorded yet.'});
 }
 
+function renderLDMS(ldms) {
+  if (!ldms) return;
+  const ex = ldms.experiments || {}, env = ldms.environment || {},
+        sc = ldms.score || {}, lm = ldms.live_map || {}, rk = ldms.risk || {};
+  $('ldms-kpi-exp').textContent = ex.total ?? 0;
+  $('ldms-kpi-exp-sub').textContent =
+    Object.entries(ex.by_status || {}).map(([k, v]) => `${v} ${k}`).join(' · ') || 'recorded';
+  $('ldms-kpi-oos').textContent = ex.out_of_sample_positive ?? 0;
+  $('ldms-kpi-env').textContent = env.available ? esc(env.environment) : '–';
+  $('ldms-kpi-sel').textContent = env.available ? esc(env.decision) : '–';
+  $('ldms-kpi-sel').className = 'kpi ' +
+    (env.decision === 'NO_TRADE' ? 'neutral' : 'pos');
+
+  const vs = (ldms.variants || {}).variants || [];
+  $('ldms-variants').innerHTML = table([
+    {label: 'Variant', key: 'key'},
+    {label: 'Dir', render: r => r.direction > 0 ? 'long' : 'short'},
+    {label: 'Entry', key: 'entry_model'},
+    {label: 'RR', num: true, render: r => num(r.min_reward_risk, 1)},
+    {label: 'Class', key: 'asset_class'},
+  ], vs, {empty: 'No LDMS variants registered.'});
+
+  if (sc.available) {
+    const comps = sc.components || [];
+    $('ldms-score').innerHTML =
+      `<div class="kpi ${sc.classification === 'A+' ? 'pos' : ''}">${num(sc.total, 1)}` +
+      ` <span class="small muted">${esc(sc.classification)}</span></div>` +
+      table([
+        {label: 'Component', key: 'name'},
+        {label: 'Points', num: true, render: r => `${num(r.points, 1)}/${num(r.max_points, 0)}`},
+        {label: 'Reason', render: r => `<span class="small">${esc(r.reason)}</span>`},
+      ], comps);
+  } else {
+    $('ldms-score').innerHTML =
+      `<div class="muted small">${esc(sc.reason || 'no dataset selected')}</div>`;
+  }
+
+  if (lm.available) {
+    $('ldms-levels').innerHTML = table([
+      {label: 'Source', key: 'source'},
+      {label: 'Price', num: true, render: r => num(r.price, 4)},
+      {label: 'Known at', render: r => `<span class="small mono">${esc(r.ts)}</span>`},
+    ], lm.liquidity_levels || [], {empty: 'No recent levels.'});
+    const zones = [
+      ...(lm.active_fvgs || []).map(z => ({kind: 'FVG', dir: z.direction, lo: z.lower, hi: z.upper})),
+      ...(lm.active_order_blocks || []).map(z => ({kind: 'OB', dir: z.direction, lo: z.lower, hi: z.upper})),
+    ];
+    $('ldms-zones').innerHTML = table([
+      {label: 'Type', key: 'kind'},
+      {label: 'Side', render: r => r.dir > 0 ? 'bullish' : 'bearish'},
+      {label: 'Lower', num: true, render: r => num(r.lo, 4)},
+      {label: 'Upper', num: true, render: r => num(r.hi, 4)},
+    ], zones, {empty: 'No active zones.'});
+  } else {
+    $('ldms-levels').innerHTML =
+      `<div class="muted small">${esc(lm.reason || 'no dataset selected')}</div>`;
+    $('ldms-zones').innerHTML = '';
+  }
+
+  $('ldms-experiments').innerHTML = table([
+    {label: 'Strategy', key: 'strategy_key'},
+    {label: 'Status', key: 'status'},
+    {label: 'IS exp', num: true, render: r => num(r.in_sample_expectancy, 4)},
+    {label: 'OOS exp', num: true, render: r => num(r.oos_expectancy, 4)},
+    {label: 'OOS n', key: 'oos_trades', num: true},
+    {label: 'Evidence', render: r => evidenceTag(r.evidence)},
+    {label: 'Robust', render: r => robustTag(r.robustness)},
+  ], ex.recent || [], {empty: 'No LDMS experiments recorded yet. Run an LDMS campaign.'});
+
+  const limits = rk.limits || {};
+  $('ldms-risk').innerHTML =
+    `<div class="small muted">${esc(rk.note || '')}</div>` + table([
+      {label: 'Setting', key: 'k'},
+      {label: 'Value', key: 'v', num: true},
+    ], Object.entries(limits).map(([k, v]) => ({k: k.replace(/_/g, ' '), v: String(v)})));
+
+  const g = ldms.glossary || {};
+  $('ldms-glossary').innerHTML =
+    '<h4>Verified</h4>' + table([
+      {label: 'Term', key: 'k'}, {label: 'Meaning', key: 'v'},
+    ], Object.entries(g.verified || {}).map(([k, v]) => ({k, v}))) +
+    '<h4>Unverified abbreviations</h4>' + table([
+      {label: 'Term', key: 'k'}, {label: 'Status', key: 'v'},
+    ], Object.entries(g.unverified || {}).map(([k, v]) => ({k, v})));
+}
+
 function fillDatasetSelects(mo) {
   const opts = mo.datasets.map(d =>
     `<option value="${d.id}">#${d.id} ${esc(d.symbol)} ${esc(d.interval)} ${esc(d.source)} (${d.row_count} rows)</option>`
   ).join('') || '<option value="">no datasets</option>';
-  ['c-dataset', 'p-dataset', 'pt-dataset'].forEach(id => { $(id).innerHTML = opts; });
+  ['c-dataset', 'p-dataset', 'pt-dataset', 'l-dataset', 'lp-dataset'].forEach(id => { $(id).innerHTML = opts; });
 }
 
 async function loadAll() {
@@ -285,6 +371,7 @@ async function loadAll() {
   renderRisk(d.risk);
   renderExperiments(d.active_experiments);
   renderPaper(d.paper_trading);
+  if (d.ldms) renderLDMS(d.ldms);
   fillDatasetSelects(d.market_overview);
   try {
     const r = await api('/api/ranking');
@@ -297,6 +384,11 @@ async function loadStrategies() {
   const s = await api('/api/strategies');
   $('pt-strategy').innerHTML = s.strategies.map(x =>
     `<option value="${esc(x.key)}">${esc(x.key)}</option>`).join('');
+  const ldms = s.strategies.filter(x => String(x.key).startsWith('ldms_'));
+  const sel = $('lp-strategy');
+  if (sel) sel.innerHTML = ldms.map(x =>
+    `<option value="${esc(x.key)}">${esc(x.key)}</option>`).join('') ||
+    '<option value="">no LDMS variants</option>';
 }
 
 function wireForms() {
@@ -347,6 +439,30 @@ function wireForms() {
   $('logout').addEventListener('click', async () => {
     await fetch('/api/logout', {method: 'POST'});
     window.location.href = '/login';
+  });
+  const ldmsForm = $('form-ldms');
+  if (ldmsForm) ldmsForm.addEventListener('submit', async (e) => {
+    e.preventDefault(); log('Running LDMS campaign… (this can take a moment)');
+    try {
+      const out = await api('/api/ldms/run', {method: 'POST', body: JSON.stringify({
+        dataset_id: $('l-dataset').value,
+        include_ablations: $('l-ablations').value === 'true',
+      })});
+      log(`LDMS campaign complete: ${out.n_candidates} candidates evaluated.`);
+      await loadAll();
+    } catch (err) { log('Error: ' + err.message); }
+  });
+  const ldmsPaper = $('form-ldms-paper');
+  if (ldmsPaper) ldmsPaper.addEventListener('submit', async (e) => {
+    e.preventDefault(); log('Paper simulating LDMS variant… (simulation only)');
+    try {
+      const out = await api('/api/ldms/paper', {method: 'POST', body: JSON.stringify({
+        dataset_id: $('lp-dataset').value, strategy_key: $('lp-strategy').value,
+      })});
+      log(`Paper run ${out.run_id}: closed trades ${out.closed_trades}, ` +
+          `realized PnL ${out.realized_pnl}. No live orders were sent.`);
+      await loadAll();
+    } catch (err) { log('Error: ' + err.message); }
   });
 }
 

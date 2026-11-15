@@ -38,7 +38,7 @@ through `pal.catalyst`; that is filing activity, not a news archive.
 | **SEC EDGAR** | Filer identity + activity, all history | n/a | **Yes (identity only, no prices)** | No (share counts on filings) | No | No | US public domain; fair-access (≤10 req/s, descriptive UA) |
 | **Yahoo (yfinance)** | Listed equities + continuous index futures | ~7–30 days | **No** | Current only (not PIT) | Adjusted, unaudited | Continuous only | Unofficial; ambiguous; not for redistribution |
 | **Stooq** | Listed equities, daily | No | **No** | No | Unknown | No | Free, unclear terms |
-| **Alpaca IEX (free tier)** | Listed US equities | Recent window | No | No | Splits/dividends | No | Free tier; account required |
+| **Alpaca IEX (free tier)** | Listed US equities | Recent window | No | No | Splits/dividends | No | Free tier; account required. Adapter is `alpaca` (`feed=iex` only; no trading host). |
 
 ## Paid sources (not purchased — for planning only)
 

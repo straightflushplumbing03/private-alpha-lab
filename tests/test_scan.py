@@ -184,35 +184,35 @@ def test_service_scan_records_and_is_append_only(tmp_path):
     svc, db = _svc(tmp_path)
     svc.data.fetch_and_store("synthetic", "ABCD", interval="5m",
                              start="2024-01-01", end="2024-02-01")
-    report = svc.scan(preset="futures-index", record=True)
+    report = svc.screen(preset="futures-index", record=True)
     assert report.get("scan_id")
 
     # the recorded row is readable back
-    stored = svc.scans.get(report["scan_id"])
+    stored = svc.screens.get(report["scan_id"])
     assert stored is not None
     assert stored["preset"] == "futures-index"
     assert stored["counts"] == report["counts"]
 
     # and it cannot be deleted or modified
     with pytest.raises(Exception):
-        db.execute("DELETE FROM scans")
+        db.execute("DELETE FROM screens")
     with pytest.raises(Exception):
-        db.execute("UPDATE scans SET status='tampered'")
+        db.execute("UPDATE screens SET status='tampered'")
 
 
 def test_service_scan_no_record_writes_nothing(tmp_path):
     svc, _ = _svc(tmp_path)
     svc.data.fetch_and_store("synthetic", "ABCD", interval="5m",
                              start="2024-01-01", end="2024-02-01")
-    report = svc.scan(preset="futures-index", record=False)
+    report = svc.screen(preset="futures-index", record=False)
     assert "scan_id" not in report
-    assert svc.scan_history()["scans"] == []
+    assert svc.screen_history()["scans"] == []
 
 
 def test_service_scan_needs_preset_or_criteria(tmp_path):
     svc, _ = _svc(tmp_path)
     with pytest.raises(ValueError):
-        svc.scan(record=False)
+        svc.screen(record=False)
 
 
 def test_service_scan_restricts_to_symbol(tmp_path):
@@ -221,7 +221,7 @@ def test_service_scan_restricts_to_symbol(tmp_path):
                              start="2024-01-01", end="2024-02-01")
     svc.data.fetch_and_store("synthetic", "WXYZ", interval="5m",
                              start="2024-01-01", end="2024-02-01")
-    report = svc.scan(preset="futures-index", symbols=["ABCD"], record=False)
+    report = svc.screen(preset="futures-index", symbols=["ABCD"], record=False)
     screened = {r["symbol"] for bucket in ("matched", "degraded", "rejected")
                 for r in report[bucket]}
     assert screened == {"ABCD"}

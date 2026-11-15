@@ -12,6 +12,7 @@ Every hypothesis here can fail. None of them is assumed to have an edge.
 """
 from __future__ import annotations
 
+from pal.data.sessions import MORNING_END, REGULAR_OPEN
 from pal.strategies.spec import Condition, StrategySpec
 
 
@@ -25,7 +26,9 @@ def _small_cap_momentum() -> StrategySpec:
             Condition("rel_volume", ">=", 2.0),
             Condition("opening_range_breakout", "==", 1),
             Condition("vwap_deviation", ">", 0.0),
-            Condition("minute_of_day", "between", 13 * 60 + 30, 16 * 60),
+            # 09:30–12:00 America/New_York. The old bounds were 13:30–16:00 UTC,
+            # which match this window only while the US is on daylight time.
+            Condition("minute_of_day", "between", REGULAR_OPEN, MORNING_END),
         ],
         exit=[Condition("vwap_deviation", "<", 0.0)],
         stop_loss_pct=0.06,
@@ -250,7 +253,8 @@ def _futures_opening_range() -> StrategySpec:
         family="futures_opening_range",
         asset_class="futures",
         entry=[
-            Condition("is_opening_15m", "==", 1),
+            # The opening range is the first 15 minutes, so the break cannot
+            # print during is_opening_15m. Enter on the cross after it closes.
             Condition("opening_range_breakout", "==", 1),
             Condition("rel_volume", ">=", 1.5),
         ],
@@ -341,9 +345,27 @@ def library() -> dict[str, StrategySpec]:
         _futures_opening_range_failed(),
         _futures_vwap_reversion(),
         _futures_liquidity_sweep(),
+        # LDMS — Liquidity-to-Displacement Master Strategy (three families)
+        *_ldms_specs(),
     ]
     return {s.key: s for s in specs}
 
 
+def _ldms_specs() -> list[StrategySpec]:
+    """The LDMS families, registered for both equities and futures.
+
+    Imported lazily so the LDMS package is optional and the base library never
+    depends on it at import time.
+    """
+    from pal.ldms.strategies import ldms_library
+    return list(ldms_library(asset_class="equity").values()) + \
+        list(ldms_library(asset_class="futures").values())
+
+
 def by_asset_class(asset_class: str) -> dict[str, StrategySpec]:
     return {k: v for k, v in library().items() if v.asset_class == asset_class}
+
+
+def by_family_prefix(prefix: str) -> dict[str, StrategySpec]:
+    """Strategies whose family starts with ``prefix`` (for LDMS families)."""
+    return {k: v for k, v in library().items() if v.family.startswith(prefix)}

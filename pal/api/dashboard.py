@@ -208,7 +208,15 @@ class DashboardService:
             "unsatisfied_capabilities": self.coverage.gaps(),
         }
 
+    def ldms(self, *, dataset_id: int | None = None) -> dict:
+        """LDMS section: status, variants, environment, map, score, results."""
+        from pal.ldms.service import LDMSResearch
+        return LDMSResearch(self.db).dashboard(dataset_id=dataset_id)
+
     def full_snapshot(self) -> dict:
+        latest = self.db.query_one(
+            "SELECT id FROM datasets ORDER BY id DESC LIMIT 1")
+        dataset_id = int(latest["id"]) if latest else None
         return {
             "market_overview": self.market_overview(),
             "discovery": self.discovery_stats(),
@@ -217,6 +225,7 @@ class DashboardService:
             "paper_trading": self.paper_performance(),
             "risk": self.risk_monitoring(),
             "data_status": self.data_status(),
+            "ldms": self.ldms(dataset_id=dataset_id),
             "search_history": self.experiments.search_history(),
         }
 

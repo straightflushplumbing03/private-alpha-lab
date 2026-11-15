@@ -11,6 +11,13 @@ Legend: **[CV]** completed & verified · **[IU]** implemented but unverified ·
 **[PI]** partially implemented · **[NI]** not implemented · **[BL]** blocked by
 missing data or credentials.
 
+**Update 2026-11-15:** session clocks, prior-session features, campaign
+thresholds, vacuous binary conditions, cumulative premarket volume, the sub-$5
+cost tier, and the non-point-in-time float warning landed in
+`tests/test_session_correctness.py`. Sections 3, 4, 7 and 10 below describe the
+state after that pass. The historical audit text elsewhere in this file is the
+2026-11-13 snapshot.
+
 ---
 
 ## 1. Point-in-time stock universes
@@ -60,23 +67,35 @@ missing data or credentials.
 - **[PI]** `yfinance_adapter._fetch_float()` fetches the **current** float and
   applies it to **every** bar; the adapter records an explicit limitation string
   saying so (verified in the `datasets.limitations` column).
+- **[PI]** Any backtest or paper run that reads `float_proxy` or `float_rotation`
+  from a column that is not marked `float_point_in_time` records
+  `float not point-in-time` on the result (`pal/data/float_pit.py`). The run is
+  not refused, because synthetic and Yahoo frames still need to execute.
 - **[NI]** Point-in-time float / shares-outstanding history. `coverage.py` lists
-  it as unavailable from free sources.
+  it as unavailable from free sources. Storing a dated series needs a bar-schema
+  change, which this pass left alone.
 - Evidence: `tests/test_yfinance.py::test_float_flag_attaches_current_float_and_warns_it_is_not_pit`;
-  `tests/test_features.py::test_float_proxy_is_nan_without_float_column`.
+  `tests/test_features.py::test_float_proxy_is_nan_without_float_column`;
+  `tests/test_session_correctness.py::test_backtest_marks_a_float_that_is_not_point_in_time`.
 
 ## 4. Premarket and intraday data
 
 - **[PI]** `pal/data/intraday.py` is a **planner** (session grid + free-source
-  cap), not a fetcher. `calendar.py` holds a hardcoded, bounded US holiday list
-  and says it is "not a substitute for a licensed exchange calendar".
-- **[PI]** `yfinance` premarket flag tags extended-hours volume; actual bars come
-  only from yfinance.
+  cap), not a fetcher. Session windows now come from `pal/data/sessions.py`
+  on the America/New_York clock (DST and 13:00 early closes). Holidays prefer
+  `exchange_calendars` (XNYS / CMES) and fall back to the bounded list when
+  that package is absent. It is still not a licensed exchange calendar.
+- **[PI]** `yfinance` keeps per-bar `premarket_volume` (0 outside 04:00–09:30
+  New York) and adds `premarket_volume_cum`, the running premarket total for
+  the session as of that bar. The `premarket_volume` feature recomputes that
+  cumulative from the per-bar column after a round trip through SQLite, because
+  the cumulative column is not a stored bar field.
 - **[BL]** Long intraday history: 1m ≈ 30 days, coarser ≈ 60 days, hourly ≈ 730
   days. Verified: a 59-day 1m request returns `satisfiable_free: false` and the
   earliest free date.
 - Evidence: `tests/test_intraday.py` (8 tests);
-  `tests/test_yfinance.py::test_premarket_flag_tags_extended_hours_volume`.
+  `tests/test_yfinance.py::test_premarket_flag_tags_extended_hours_volume`;
+  `tests/test_session_correctness.py` (DST windows, early close, cumulative premarket).
 
 ## 5. Historical catalysts and news
 
@@ -102,13 +121,17 @@ missing data or credentials.
 ## 7. Realistic execution costs and slippage
 
 - **[CV]** `pal/backtest/costs.py` — per-side spread+slippage fraction, tick
-  rounding, commission; conservative defaults for equities and futures; wired
-  into the backtest engine and the paper simulator.
-- **[PI]** Costs are **parametric constants**, not order-book/participation
-  based. No volume-dependent market-impact model, no borrow/financing costs.
-  (A modeling choice, not a bug.)
+  rounding, commission; wired into the backtest engine and the paper simulator.
+- **[PI]** Large-cap equities stay on `EQUITY_DEFAULT` (2 bps spread + 3 bps
+  slippage). Names under $5 use `equity_cost_model`: a floor of 10 bps spread
+  and 25 bps slippage per side, wider under $2 and under $1, and wider again
+  when median dollar volume is under $500k. `ResearchService` picks the tier
+  from the training-sample median price. Futures stay on `FUTURES_DEFAULT`.
+- **[PI]** Costs are still a parametric tier, not an order-book or participation
+  model. No borrow or financing cost.
 - Evidence: `tests/test_backtest.py::test_apply_fill_buy_pays_up_sell_receives_less`;
-  `tests/test_robustness.py::test_higher_costs_never_improve_expectancy`.
+  `tests/test_robustness.py::test_higher_costs_never_improve_expectancy`;
+  `tests/test_session_correctness.py::test_sub_five_dollar_costs_scale_and_large_caps_stay_put`.
 
 ## 8. Walk-forward and out-of-sample validation
 
@@ -138,16 +161,25 @@ missing data or credentials.
 
 ## 10. Strategy discovery engine
 
-- **[CV]** Candidate generation from data-derived feature quantiles; each
-  experiment runs the full validation stack and persists **all** candidates
-  (failures included, never deleted).
+- **[CV]** Candidate generation from data-derived feature quantiles. Campaign
+  quantiles are fit on `training_frame` only, so editing holdout rows does not
+  move a threshold. Each experiment runs the full validation stack and persists
+  **all** candidates (failures included, never deleted).
+- **[CV]** Sparse 0/1 flags no longer become `>= 0` (true on every bar) or an
+  exit of `<= 1` (also true on every bar). Binary entries are `== 1` and exits
+  are `== 0`. A condition that matches every finite value is dropped.
+- **[CV]** `run_single_experiment` deflates with the number of distinct strategy
+  keys already stored for that dataset, including the run itself. The first
+  pre-specified run on a fresh dataset stays at one trial.
 - **[CV]** Pattern discovery compares single features vs pairs with Bonferroni
-  adjustment.
+  adjustment, and it skips the same vacuous binary masks.
 - **[PI]** Combination search is bounded to **pairs** in practice
   (`discover_combinations` builds only `itertools.combinations(..., 2)` despite a
   `max_features` argument mentioning triples). Feature search covers the built-in
-  registry only; no arbitrary expression synthesis.
-- Evidence: `tests/test_discovery.py` (10), `tests/test_robustness.py`.
+  registry only; no arbitrary expression synthesis. `discover_patterns` still
+  measures the frame it is given; it does not apply the campaign split.
+- Evidence: `tests/test_discovery.py` (10), `tests/test_robustness.py`,
+  `tests/test_session_correctness.py` (holdout thresholds, vacuous flags, trial count).
 
 ## 11. Stock scanner / screener
 
@@ -165,9 +197,9 @@ missing data or credentials.
   forward paper observation). Screening a real small-cap universe therefore
   still depends on the point-in-time data gap in §1–§2.
 - **[CV]** A separate US equities ranking scanner also lives in `pal/scanner/`
-  (`ScannerEngine`, `tests/test_scanner.py`). `pal.cli scan` without `--preset`
-  or `--criteria` ranks stored symbols and does not place orders. `--preset` or
-  `--criteria` runs the screener above.
+  (`ScannerEngine`, `tests/test_scanner.py`). `pal.cli scan` ranks stored symbols
+  and does not place orders. The declarative bar screener is a distinct command,
+  `pal.cli screen` (with `--preset` or `--criteria`).
 
 ## 12. Repository and process hygiene
 

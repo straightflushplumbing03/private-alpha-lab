@@ -1,11 +1,8 @@
-"""Scan store — an append-only record of every screen that was run.
+"""Append-only history of scanner runs.
 
-A screen is a research artefact: it states which criteria were applied, against
-which datasets, at which bar, and what the outcome was. Recording it makes a
-"why was this symbol in my universe" question answerable later, and it means a
-screen cannot be quietly re-run with different criteria and presented as the
-same thing. Rows are never updated or deleted (enforced by database triggers),
-matching the platform's other audit tables.
+A saved scan records the config, the degraded inputs, and each symbol's
+result. Rows are never updated or deleted; the database triggers reject both.
+This is a research record. It does not place orders.
 """
 from __future__ import annotations
 
@@ -13,76 +10,122 @@ import json
 import uuid
 
 from pal.db import Database
-from pal.version import git_commit, software_version
-
-
-def _criteria_hash(criteria: list[dict]) -> str:
-    import hashlib
-
-    blob = json.dumps(criteria, sort_keys=True, separators=(",", ":"), default=str)
-    return hashlib.sha256(blob.encode()).hexdigest()
+from pal.version import SOFTWARE_VERSION, git_commit
 
 
 class ScanStore:
     def __init__(self, db: Database):
         self.db = db
 
-    def record(self, *, report: dict, preset: str | None = None,
-               dataset_ids: list[int] | None = None, notes: str = "") -> str:
-        """Persist a scan report and return its ``scan_id``."""
+    def record(self, report: dict, *, preset: str | None = None) -> str:
+        """Persist ``report`` (a ``ScanResult.to_dict()``) and return its id."""
         scan_id = f"scan_{uuid.uuid4().hex[:16]}"
-        criteria = report.get("criteria", [])
+        config = report.get("config") or {}
+        strict = 1 if config.get("strict_missing") else 0
         self.db.execute(
-            "INSERT INTO scans (scan_id, preset, criteria_json, criteria_hash, "
-            "dataset_ids_json, status, counts_json, matched_json, degraded_json, "
-            "notes, git_commit, software_version) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO scans (scan_id, scanned_at, as_of, preset, status, "
+            "strict_missing, n_symbols, n_eligible, n_degraded, config_json, "
+            "universe_note, git_commit, software_version) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 scan_id,
+                report.get("scanned_at") or "",
+                report.get("as_of"),
                 preset,
-                json.dumps(criteria, sort_keys=True, default=str),
-                _criteria_hash(criteria),
-                json.dumps(dataset_ids or [], default=str),
-                report.get("status", "ok"),
-                json.dumps(report.get("counts", {}), sort_keys=True, default=str),
-                json.dumps([r["symbol"] for r in report.get("matched", [])], default=str),
-                json.dumps([r["symbol"] for r in report.get("degraded", [])], default=str),
-                notes or " | ".join(report.get("notes", [])),
+                report.get("status") or "ok",
+                strict,
+                int(report.get("n_symbols") or 0),
+                int(report.get("n_eligible") or 0),
+                int(report.get("n_degraded") or 0),
+                json.dumps(config, sort_keys=True, default=str),
+                report.get("universe_note") or "",
                 git_commit(),
-                software_version(),
+                SOFTWARE_VERSION,
             ),
         )
+        rows = []
+        for row in report.get("results") or []:
+            rows.append((
+                scan_id,
+                row.get("symbol") or "",
+                row.get("rank"),
+                1 if row.get("eligible") else 0,
+                1 if row.get("degraded") else 0,
+                float(row.get("score") or 0.0),
+                json.dumps(row.get("missing_inputs") or [], default=str),
+                json.dumps(row.get("blockers") or [], default=str),
+                json.dumps(row.get("checks") or [], default=str),
+                row.get("dataset_id"),
+            ))
+        if rows:
+            self.db.executemany(
+                "INSERT INTO scan_results (scan_id, symbol, rank, eligible, "
+                "degraded, score, missing_inputs_json, blockers_json, checks_json, "
+                "dataset_id) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                rows,
+            )
         return scan_id
 
     def recent(self, limit: int = 25) -> list[dict]:
         rows = self.db.query(
-            "SELECT scan_id, preset, status, counts_json, matched_json, "
-            "degraded_json, notes, git_commit, software_version, created_at "
-            "FROM scans ORDER BY created_at DESC, id DESC LIMIT ?",
-            (limit,),
+            "SELECT scan_id, scanned_at, as_of, preset, status, strict_missing, "
+            "n_symbols, n_eligible, n_degraded, universe_note, git_commit, "
+            "software_version, created_at FROM scans "
+            "ORDER BY created_at DESC, id DESC LIMIT ?",
+            (int(limit),),
         )
-        out = []
-        for r in rows:
-            d = dict(r)
-            for field in ("counts_json", "matched_json", "degraded_json"):
-                key = field[:-5]
-                try:
-                    d[key] = json.loads(d.pop(field) or "null")
-                except (json.JSONDecodeError, TypeError):
-                    d[key] = None
-            out.append(d)
-        return out
+        return [_scan_summary(row) for row in rows]
 
     def get(self, scan_id: str) -> dict | None:
         row = self.db.query_one("SELECT * FROM scans WHERE scan_id=?", (scan_id,))
         if row is None:
             return None
-        d = dict(row)
-        for field in ("criteria_json", "dataset_ids_json", "counts_json",
-                      "matched_json", "degraded_json"):
-            key = field[:-5]
-            try:
-                d[key] = json.loads(d.pop(field) or "null")
-            except (json.JSONDecodeError, TypeError):
-                d[key] = None
-        return d
+        out = _scan_summary(row)
+        out["config"] = _loads(row["config_json"], {})
+        symbols = self.db.query(
+            "SELECT symbol, rank, eligible, degraded, score, missing_inputs_json, "
+            "blockers_json, checks_json, dataset_id FROM scan_results "
+            "WHERE scan_id=? ORDER BY rank, symbol",
+            (scan_id,),
+        )
+        out["results"] = [_symbol_row(item) for item in symbols]
+        return out
+
+
+def _loads(raw: str | None, default):
+    try:
+        return json.loads(raw) if raw else default
+    except json.JSONDecodeError:
+        return default
+
+
+def _scan_summary(row) -> dict:
+    return {
+        "scan_id": row["scan_id"],
+        "scanned_at": row["scanned_at"],
+        "as_of": row["as_of"],
+        "preset": row["preset"],
+        "status": row["status"],
+        "strict_missing": bool(row["strict_missing"]),
+        "n_symbols": row["n_symbols"],
+        "n_eligible": row["n_eligible"],
+        "n_degraded": row["n_degraded"],
+        "universe_note": row["universe_note"],
+        "git_commit": row["git_commit"],
+        "software_version": row["software_version"],
+        "created_at": row["created_at"],
+    }
+
+
+def _symbol_row(row) -> dict:
+    return {
+        "symbol": row["symbol"],
+        "rank": row["rank"],
+        "eligible": bool(row["eligible"]),
+        "degraded": bool(row["degraded"]),
+        "score": row["score"],
+        "missing_inputs": _loads(row["missing_inputs_json"], []),
+        "blockers": _loads(row["blockers_json"], []),
+        "checks": _loads(row["checks_json"], []),
+        "dataset_id": row["dataset_id"],
+    }

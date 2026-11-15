@@ -263,3 +263,43 @@ to **fail** on the pre-fix code and **pass** after. Suite: 238 → **240 passing
   *"hypothetical — forward observation, not a real trade"*.
 - No paid data is enabled; budget is $0.
 - The plumbing repositories/infrastructure were not touched.
+
+---
+
+## 9. Correctness pass (2026-11-15)
+
+Verified on this tree: `python -m pytest tests/ -q` → **377 passed, 1 skipped**
+(360 collected before this pass, of which 359 passed and 1 skipped).
+`scripts/verify_platform.py` and `scripts/smoke_test.py` both exit 0. The
+look-ahead audit in `verify_platform.py` checked 78 features and stayed clean.
+
+What changed:
+
+- `pal/data/sessions.py` is the America/New_York clock for the cash session
+  (premarket, regular, after-hours, 15-minute open, 30-minute close, 13:00
+  early closes), the CME equity-index session (18:00–17:00 ET, Sunday open),
+  and ICT killzones (Asia, London, NY AM, NY PM). `exchange_calendars` supplies
+  XNYS and CMES when installed; a bounded holiday and early-close list is the
+  fallback. `pal/data/calendar.py`, feature flags, the strategy morning filter,
+  and LDMS session levels all call it.
+- Prior-session high/low, liquidity sweeps, and failed breakouts use the
+  previous completed session. `opening_range_high` / `opening_range_low` are the
+  first 15 cash minutes, known only after that window closes.
+  `opening_range_breakout` is the cross of that high. Session VWAP and float
+  rotation reset on the CME session date, so a Globex session is not split at
+  00:00 UTC.
+- `ResearchService.run_campaign` fits generated quantiles on the training rows.
+  Sparse binary flags enter on `== 1` and exit on `== 0`.
+  `run_single_experiment` sets `n_trials` to the number of distinct strategy
+  keys already stored for that dataset, including the run. A first
+  pre-specified run stays at 1.
+- Premarket volume exposed to features is the causal session cumulative.
+  The stored per-bar column is unchanged.
+- `equity_cost_model` keeps the 2 bp / 3 bp large-cap default at or above $5
+  and uses a 10 bp / 25 bp per-side floor below $5. The service selects the
+  tier from the training-sample median price and dollar volume.
+- A backtest or paper run that reads `float` without `float_point_in_time`
+  records `float not point-in-time`.
+- `pyproject.toml` runtime dependencies now include scipy, yfinance, gunicorn,
+  and exchange_calendars, aligned with `requirements.txt`. The explicit package
+  list already contained `pal.scanner`, `pal.catalyst`, and `pal.ldms`.

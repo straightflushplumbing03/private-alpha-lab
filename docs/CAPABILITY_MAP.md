@@ -8,7 +8,7 @@ market data or a live provider — so no claim is made that it works end to end 
 real data.
 
 Repository: `github.com/straightflushplumbing03/private-alpha-lab` (private).
-Test suite: **280 passing**. CI: green on `Main`.
+Test suite on 2026-11-15: **377 passed, 1 skipped**. CI: `.github/workflows/verify.yml`.
 
 ## Phase 2 — data foundation
 
@@ -56,7 +56,7 @@ Test suite: **280 passing**. CI: green on `Main`.
 | 7 | Strategy ranking (multi-measure) | `pal/ranking/__init__.py` | `tests/test_paper_ranking.py` | Verified |
 | 8 | Security, auth, backups, logging | `pal/security/*`, `pal/db/backup.py`, `pal/logging_setup.py`, `pal/config.py` | `tests/test_security.py`, `tests/test_backup.py`, `tests/test_safety_invariants.py` | Verified |
 | — | US equities scanner | `pal/scanner/{engine,checks,config,session,snapshot}.py`, `pal/cli.py scan` | `tests/test_scanner.py` | Ranks stored bars; does not place orders. `scan` without `--preset` or `--criteria` |
-| — | Bar screener (universe pre-filter) | `pal/scanner/{screener,store}.py`, `pal/cli.py scan --preset` | `tests/test_scan.py` | Verified on synthetic data; missing float/premarket is `degraded`, never a false match. `scan --preset` or `--criteria` |
+| — | Bar screener (universe pre-filter) | `pal/scanner/{screener,screen_store}.py`, `pal/cli.py screen` | `tests/test_scan.py` | Verified on synthetic data; missing float/premarket is `degraded`, never a false match. `screen --preset` or `--criteria` |
 
 ## Module-by-module detail
 
@@ -165,10 +165,23 @@ Test suite: **280 passing**. CI: green on `Main`.
   backtest can be restricted to the members as of each date instead of the
   survivorship-biased set of symbols that still exist today.
 
+## Session clock and research-integrity fixes (2026-11-15)
+
+| # | Fix | Code | Evidence | Status |
+|---|---|---|---|---|
+| 1 | New York session clock, DST, early closes, CME Sunday open, ICT killzones | `pal/data/sessions.py`, `pal/data/calendar.py` | `tests/test_session_correctness.py` | Verified. `exchange_calendars` when installed; bounded fallback otherwise |
+| 2 | Prior-session levels and a 15-minute opening range | `pal/features/__init__.py`, `pal/ldms/concepts.py` | `tests/test_session_correctness.py`; look-ahead audit clean (78 features) | Verified |
+| 3 | Campaign quantiles from training rows; single-run trial count includes prior dataset trials | `pal/api/services.py`, `pal/discovery/engine.py` | `tests/test_session_correctness.py` | Verified |
+| 4 | Binary flags are `== 1` / `== 0`, not a vacuous quantile | `pal/discovery/thresholds.py` | `tests/test_session_correctness.py` | Verified |
+| 5 | Cumulative premarket volume, causal; per-bar column kept | `pal/data/yfinance_adapter.py`, `premarket_volume` feature | `tests/test_session_correctness.py` | Verified |
+| 6 | Sub-$5 cost floor (10 bp spread + 25 bp slippage); large-cap default unchanged | `pal/backtest/costs.py` | `tests/test_session_correctness.py` | Verified |
+| 7 | Backtests that read float record `float not point-in-time` unless opted in | `pal/data/float_pit.py` | `tests/test_session_correctness.py` | Verified |
+| 8 | Runtime deps in `pyproject.toml` match `requirements.txt`; `pip install .` imports every subpackage | `pyproject.toml`, `requirements.txt` | `tests/test_session_correctness.py` | Verified |
+
 ## How to reproduce the evidence
 
 ```bash
-python -m pytest tests/ -q                 # 240 passing
+python -m pytest tests/ -q                 # 377 passed, 1 skipped (2026-11-15)
 python scripts/verify_platform.py          # hard invariants; exits non-zero on breach
 python scripts/smoke_test.py               # end-to-end sanity check
 python -m pal.cli verify                   # readiness report

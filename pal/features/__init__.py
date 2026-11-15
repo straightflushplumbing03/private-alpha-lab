@@ -16,6 +16,16 @@ from typing import Callable
 import numpy as np
 import pandas as pd
 
+from pal.data.sessions import (
+    OPENING_RANGE_MINUTES,
+    REGULAR_OPEN,
+    closing_30m_mask,
+    is_cash_session_mask,
+    minute_et,
+    opening_15m_mask,
+    session_id,
+)
+
 
 @dataclass
 class FeatureSpec:
@@ -59,8 +69,25 @@ def _ts(frame: pd.DataFrame) -> pd.Series:
     return pd.to_datetime(frame["ts"], utc=True)
 
 
-def _group_key(frame: pd.DataFrame) -> pd.Series:
-    return _ts(frame).dt.strftime("%Y-%m-%d")
+def _session(frame: pd.DataFrame) -> pd.Series:
+    """CME session date. Does not split a Globex session at 00:00 UTC."""
+    return session_id(_ts(frame))
+
+
+def _cash_date(frame: pd.DataFrame) -> pd.Series:
+    """America/New_York calendar date, used for the cash opening range."""
+    return _ts(frame).dt.tz_convert("America/New_York").dt.strftime("%Y-%m-%d")
+
+
+def _prior_session(frame: pd.DataFrame, column: str, how: str) -> pd.Series:
+    """Prior completed session's aggregate. The current session is not included.
+
+    The aggregate is mapped from the previous session key, so a bar never sees
+    its own session's future bars. The first session in the frame is NaN.
+    """
+    key = _session(frame)
+    stats = getattr(frame[column].groupby(key), how)()
+    return key.map(stats.shift(1))
 
 
 # -- price / momentum ----------------------------------------------------
@@ -142,55 +169,113 @@ def volume_absorption(f):
 
 
 # -- session / time of day ----------------------------------------------
-@register("minute_of_day", "Minutes since midnight UTC.")
+@register("minute_of_day", "Minutes since midnight America/New_York.")
 def minute_of_day(f):
+    return minute_et(_ts(f))
+
+
+@register("minute_of_day_utc", "Minutes since midnight UTC. Prefer minute_of_day.")
+def minute_of_day_utc(f):
     t = _ts(f)
     return t.dt.hour * 60 + t.dt.minute
 
 
-@register("is_opening_15m", "Flag: first 15 minutes of the session (13:30-13:45 UTC).")
+@register("is_opening_15m", "Flag: 09:30-09:45 America/New_York on a cash session day.")
 def is_opening_15m(f):
-    t = _ts(f)
-    mod = t.dt.hour * 60 + t.dt.minute
-    return ((mod >= 13 * 60 + 30) & (mod < 13 * 60 + 45)).astype(int)
+    return opening_15m_mask(_ts(f)).astype(int)
 
 
-@register("is_closing_30m", "Flag: last 30 minutes of the session.")
+@register("is_closing_30m", "Flag: last 30 minutes through the cash close, including early closes.")
 def is_closing_30m(f):
-    t = _ts(f)
-    mod = t.dt.hour * 60 + t.dt.minute
-    return ((mod >= 19 * 60 + 30) & (mod <= 20 * 60)).astype(int)
+    return closing_30m_mask(_ts(f)).astype(int)
 
 
 # -- opening range / VWAP ------------------------------------------------
-@register("vwap_deviation", "Close deviation from the session VWAP (cumulative, per day).")
+@register("vwap_deviation", "Close deviation from the session VWAP (cumulative within the session).")
 def vwap_deviation(f):
-    t = _ts(f)
-    day = t.dt.strftime("%Y-%m-%d")
+    key = _session(f)
     typical = (f["high"] + f["low"] + f["close"]) / 3.0
-    pv = (typical * f["volume"]).groupby(day).cumsum()
-    vv = f["volume"].groupby(day).cumsum().replace(0, np.nan)
+    pv = (typical * f["volume"]).groupby(key).cumsum()
+    vv = f["volume"].groupby(key).cumsum().replace(0, np.nan)
     vwap = pv / vv
     return (f["close"] - vwap) / vwap
 
 
-@register("opening_range_high", "Running high since the session open.")
+def _opening_range_level(f: pd.DataFrame, column: str) -> pd.Series:
+    """High or low of the first 15 cash minutes. NaN until that window closes.
+
+    Only bars inside 09:30–09:45 New York on a cash session day contribute.
+    Later bars in the same New York date see that completed extreme and nothing
+    after it, so the value does not use the rest of the session.
+    """
+    ts = _ts(f)
+    minutes = minute_et(ts)
+    cash = is_cash_session_mask(ts)
+    in_window = cash & (minutes >= REGULAR_OPEN) & (minutes < REGULAR_OPEN + OPENING_RANGE_MINUTES)
+    values = pd.to_numeric(f[column], errors="coerce").where(in_window)
+    day = _cash_date(f)
+    # expanding min/max ignores missing bars. cummin/cummax in current pandas
+    # stop at NaN, which would forget the window as soon as it closed.
+    if column == "low":
+        running = values.groupby(day).transform(lambda s: s.expanding().min())
+    else:
+        running = values.groupby(day).transform(lambda s: s.expanding().max())
+    known = cash & (minutes >= REGULAR_OPEN + OPENING_RANGE_MINUTES)
+    return running.where(known)
+
+
+@register(
+    "opening_range_high",
+    "High of the first 15 minutes of the cash session. NaN until that window has closed.",
+)
 def opening_range_high(f):
-    return f["high"].groupby(_group_key(f)).cummax()
+    return _opening_range_level(f, "high")
 
 
-@register("opening_range_breakout", "Flag: close breaks above the prior session high.")
+@register(
+    "opening_range_low",
+    "Low of the first 15 minutes of the cash session. NaN until that window has closed.",
+)
+def opening_range_low(f):
+    return _opening_range_level(f, "low")
+
+
+@register(
+    "opening_range_breakout",
+    "Flag: close crosses above the completed opening-range high.",
+)
 def opening_range_breakout(f):
-    day = _group_key(f)
-    prior_high = f["high"].groupby(day).cummax().groupby(day).shift(1)
-    return (f["close"] > prior_high).astype(int)
+    level = opening_range_high(f)
+    above = f["close"] > level
+    prev = above.groupby(_cash_date(f)).shift(1)
+    prev = prev.fillna(False).astype(bool)
+    return (above & ~prev).astype(int)
 
 
-@register("failed_breakout", "Flag: high exceeded prior session high but close fell back below.")
+@register("prior_session_high", "High of the previous completed session. NaN on the first session.")
+def prior_session_high(f):
+    return _prior_session(f, "high", "max")
+
+
+@register("prior_session_low", "Low of the previous completed session. NaN on the first session.")
+def prior_session_low(f):
+    return _prior_session(f, "low", "min")
+
+
+@register(
+    "prior_session_breakout",
+    "Flag: close is above the previous session's high. Alias of the prior-session break.",
+)
+def prior_session_breakout(f):
+    level = prior_session_high(f)
+    return (f["close"] > level).fillna(False).astype(int)
+
+
+@register("failed_breakout", "Flag: high exceeded the prior session high but close fell back below.")
 def failed_breakout(f):
-    day = _group_key(f)
-    prior_high = f["high"].groupby(day).cummax().groupby(day).shift(1)
-    return ((f["high"] > prior_high) & (f["close"] < prior_high)).astype(int)
+    level = prior_session_high(f)
+    flagged = (f["high"] > level) & (f["close"] < level)
+    return flagged.fillna(False).astype(int)
 
 
 # -- liquidity / float ---------------------------------------------------
@@ -211,11 +296,19 @@ def float_proxy(f):
     return pd.Series(np.nan, index=f.index)
 
 
-@register("premarket_volume", "Premarket volume column when present, else NaN.")
+@register(
+    "premarket_volume",
+    "Cumulative premarket volume for the session as of this bar. "
+    "Uses premarket_volume_cum when present; otherwise cumulates the per-bar "
+    "premarket_volume column. No look-ahead.",
+)
 def premarket_volume(f):
-    if "premarket_volume" in f.columns:
-        return pd.to_numeric(f["premarket_volume"], errors="coerce")
-    return pd.Series(np.nan, index=f.index)
+    if "premarket_volume_cum" in f.columns:
+        return pd.to_numeric(f["premarket_volume_cum"], errors="coerce")
+    if "premarket_volume" not in f.columns:
+        return pd.Series(np.nan, index=f.index)
+    per_bar = pd.to_numeric(f["premarket_volume"], errors="coerce").fillna(0.0)
+    return per_bar.groupby(_session(f)).cumsum()
 
 
 # -- market regime -------------------------------------------------------
@@ -271,8 +364,7 @@ def float_rotation(f):
     if "float" not in f.columns:
         return pd.Series(np.nan, index=f.index)
     fl = pd.to_numeric(f["float"], errors="coerce").replace(0, np.nan)
-    day = _group_key(f)
-    cum_vol = f["volume"].groupby(day).cumsum()
+    cum_vol = f["volume"].groupby(_session(f)).cumsum()
     return cum_vol / fl
 
 
@@ -292,17 +384,53 @@ def volatility_expansion(f):
 
 
 # -- liquidity sweep (futures opening-session behaviour) -----------------
-@register("liquidity_sweep", "Flag: swept prior-session extreme then closed back inside (stop run).")
+@register("liquidity_sweep", "Flag: swept the prior session extreme then closed back inside (stop run).")
 def liquidity_sweep(f):
-    day = _group_key(f)
-    prior_high = f["high"].groupby(day).cummax().groupby(day).shift(1)
-    prior_low = f["low"].groupby(day).cummin().groupby(day).shift(1)
+    prior_high = prior_session_high(f)
+    prior_low = prior_session_low(f)
     swept_high = (f["high"] > prior_high) & (f["close"] < prior_high)
     swept_low = (f["low"] < prior_low) & (f["close"] > prior_low)
-    return (swept_high | swept_low).astype(int)
+    return (swept_high | swept_low).fillna(False).astype(int)
 
 
-ALL_FEATURES = list(_REGISTRY.keys())
+class _LiveFeatureList:
+    """A read-only live view of the registered feature names.
+
+    Other packages (for example LDMS) register features after this module is
+    imported. A plain list would freeze the set at import time and silently omit
+    them; this view re-reads the registry on every access so ``ALL_FEATURES``
+    always matches ``registry()``.
+    """
+
+    def _names(self) -> list[str]:
+        return list(_REGISTRY.keys())
+
+    def __iter__(self):
+        return iter(self._names())
+
+    def __len__(self) -> int:
+        return len(_REGISTRY)
+
+    def __getitem__(self, item):
+        return self._names()[item]
+
+    def __contains__(self, value) -> bool:
+        return value in _REGISTRY
+
+    def __eq__(self, other) -> bool:
+        if isinstance(other, _LiveFeatureList):
+            return self._names() == other._names()
+        return self._names() == other
+
+    def __repr__(self) -> str:
+        return repr(self._names())
+
+
+def __getattr__(name: str):
+    if name == "ALL_FEATURES":
+        return _LiveFeatureList()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 FEATURE_GROUPS = {
     "momentum": ["returns_1", "momentum_5", "momentum_20", "rsi_14"],
@@ -311,7 +439,8 @@ FEATURE_GROUPS = {
     "volume": ["volume_avg_20", "rel_volume", "volume_z", "volume_exhaustion", "volume_absorption"],
     "time": ["minute_of_day", "is_opening_15m", "is_closing_30m"],
     "structure": ["vwap_deviation", "vwap_reclaim", "vwap_rejection", "opening_range_high",
-                  "opening_range_breakout", "failed_breakout", "liquidity_sweep"],
+                  "opening_range_low", "opening_range_breakout", "failed_breakout",
+                  "prior_session_high", "prior_session_low", "liquidity_sweep"],
     "liquidity": ["dollar_volume", "liquidity_20", "float_proxy", "premarket_volume",
                   "float_rotation"],
     "relative": ["relative_strength", "sector_relative"],

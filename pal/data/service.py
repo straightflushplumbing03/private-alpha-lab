@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from pal.data.alpaca_adapter import AlpacaIexAdapter, configured as alpaca_configured
 from pal.data.base import MarketData
 from pal.data.budget import PAID_PROVIDERS, ProviderBudget
 from pal.data.csv_adapter import CsvAdapter
@@ -24,12 +25,11 @@ from pal.data.synthetic import SyntheticAdapter
 from pal.data.yfinance_adapter import YfinanceAdapter
 from pal.db import Database
 
-FREE_ADAPTERS = {"synthetic", "csv", "stooq", "yfinance"}
+FREE_ADAPTERS = {"synthetic", "csv", "stooq", "yfinance", "alpaca"}
 PAID_ADAPTERS = {
     "alpha_vantage": "alpha_vantage",
     "polygon": "polygon",
     "finnhub": "finnhub",
-    "alpaca": "alpaca",
     "databento": "databento",
     "massive": "massive",
 }
@@ -58,6 +58,8 @@ def get_adapter(name: str, **kwargs):
         if "path" not in kwargs:
             raise ValueError("csv adapter requires a path")
         return CsvAdapter(path=kwargs["path"], interval=kwargs.get("interval", "1m"))
+    if name == "alpaca":
+        return AlpacaIexAdapter()
     if name in PAID_ADAPTERS:
         raise ValueError(
             f"the {name} adapter is a paid provider and is not implemented in this "
@@ -324,6 +326,16 @@ class MarketDataService:
             "note": ("Free Yahoo data (equities + index futures, daily and "
                      "intraday, optional float/premarket). Unofficial, no SLA; "
                      "private research use only. Install with `pip install yfinance`."),
+        })
+        status.append({
+            "source": "alpaca",
+            "available": http_ok and alpaca_configured(),
+            "requires_credentials": True,
+            "note": (
+                "Free Alpaca IEX market data (data.alpaca.markets, feed=iex). "
+                "Off unless ALPACA_API_KEY_ID and ALPACA_API_SECRET_KEY are set. "
+                "Not a trading connection and not the paid SIP feed."
+            ),
         })
         return status
 

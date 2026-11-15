@@ -5,7 +5,10 @@ and the command line cannot drift apart.
 """
 from __future__ import annotations
 
-from pal.backtest.costs import EQUITY_DEFAULT, FUTURES_DEFAULT, CostModel
+import pandas as pd
+
+from pal.backtest.costs import EQUITY_DEFAULT, FUTURES_DEFAULT, CostModel, equity_cost_model
+from pal.backtest.validation import chronological_split, slice_frame
 from pal.data.budget import ProviderBudget
 from pal.data.coverage import CoverageReport
 from pal.data.futures import point_value
@@ -16,7 +19,11 @@ from pal.data.security_master import SecurityMaster
 from pal.data.service import MarketDataService
 from pal.data.universe import Universe
 from pal.db import Database
-from pal.discovery.engine import DiscoveryEngine, generate_combination_candidates
+from pal.discovery.engine import (
+    DiscoveryEngine,
+    generate_combination_candidates,
+    training_frame,
+)
 from pal.discovery.patterns import (
     compare_single_vs_combo,
     discover_combinations,
@@ -27,14 +34,41 @@ from pal.paper.forward import ForwardObserver
 from pal.paper.simulator import PaperExecution, PaperTrader, portfolio_exposure
 from pal.ranking import rank_experiments, validated
 from pal.scanner import Criterion, PRESETS, criteria_for_preset, scan
+from pal.scanner.screen_store import ScreenStore
 from pal.scanner.store import ScanStore
 from pal.strategies.library import by_asset_class, library as strategy_library
 from pal.strategies.registry import StrategyRegistry
 from pal.strategies.spec import StrategySpec
 
 
-def cost_for(asset_class: str) -> CostModel:
-    return FUTURES_DEFAULT if asset_class == "futures" else EQUITY_DEFAULT
+def cost_for(asset_class: str, frame: pd.DataFrame | None = None) -> CostModel:
+    """Cost model for an asset class.
+
+    Futures keep the futures default. Equities with no price sample keep the
+    large-cap default. When bars are available the equity tier is chosen from
+    the training-sample median price and dollar volume, so a sub-$5 name does
+    not inherit the 2 bp / 3 bp large-cap assumption and the holdout does not
+    choose the tier.
+    """
+    if asset_class == "futures":
+        return FUTURES_DEFAULT
+    if frame is None or frame.empty or "close" not in frame.columns:
+        return EQUITY_DEFAULT
+    sample = frame
+    if len(frame) >= 20:
+        split = chronological_split(len(frame), purge=0)
+        train = slice_frame(frame, split.train)
+        if not train.empty:
+            sample = train
+    close = pd.to_numeric(sample["close"], errors="coerce")
+    price = float(close.median()) if close.notna().any() else float("nan")
+    dollar_volume = None
+    if "volume" in sample.columns:
+        volume = pd.to_numeric(sample["volume"], errors="coerce")
+        dv = close * volume
+        if dv.notna().any():
+            dollar_volume = float(dv.median())
+    return equity_cost_model(price, avg_dollar_volume=dollar_volume)
 
 
 class ResearchService:
@@ -53,6 +87,7 @@ class ResearchService:
         self.manifest = IngestionManifest(db)
         self.coverage = CoverageReport(db)
         self.scans = ScanStore(db)
+        self.screens = ScreenStore(db)
 
     # -- data foundation -------------------------------------------------
     def data_coverage(self) -> dict:
@@ -147,13 +182,15 @@ class ResearchService:
         return enrich_with_cik(db=self.db, edgar=self.ingest.edgar)
 
     def scan_market(self, *, config=None, frames=None, dataset_ids=None,
-                    symbols=None, as_of=None, universe_as_of=None) -> dict:
+                    symbols=None, as_of=None, universe_as_of=None,
+                    save: bool = False, preset: str | None = None) -> dict:
         """Rank symbols with the research scanner.
 
         Reads stored bars (or caller-supplied frames). Does not fetch and
-        does not place orders.
+        does not place orders. ``save`` appends the run to scan history.
         """
         from pal.scanner import ScannerConfig, ScannerEngine
+        from pal.scanner.store import ScanStore
 
         if isinstance(config, dict):
             cfg = ScannerConfig.from_env().overridden(config)
@@ -162,13 +199,28 @@ class ResearchService:
         else:
             cfg = config
         engine = ScannerEngine(cfg, data=self.data, universe=self.universe)
-        return engine.scan(
+        payload = engine.scan(
             frames=frames,
             dataset_ids=dataset_ids,
             symbols=symbols,
             as_of=as_of,
             universe_as_of=universe_as_of,
         ).to_dict()
+        if save:
+            payload["scan_id"] = ScanStore(self.db).record(payload, preset=preset)
+        return payload
+
+    def scan_history(self, *, limit: int = 25, scan_id: str | None = None) -> dict:
+        """List saved scans, or one scan including its symbol results."""
+        from pal.scanner.store import ScanStore
+
+        store = ScanStore(self.db)
+        if scan_id:
+            found = store.get(scan_id)
+            if found is None:
+                raise KeyError(scan_id)
+            return found
+        return {"scans": store.recent(limit)}
 
     # -- strategies ------------------------------------------------------
     def strategies(self) -> list[dict]:
@@ -193,7 +245,7 @@ class ResearchService:
         if frame.empty:
             raise ValueError("dataset has no bars")
         asset_class = asset_class or ds["asset_class"] or "equity"
-        cost = cost_for(asset_class)
+        cost = cost_for(asset_class, frame)
 
         # Prefer the hypotheses written for this asset class so equities and
         # futures are researched separately, as required.
@@ -202,7 +254,10 @@ class ResearchService:
         if candidate_family:
             candidates = [c for c in candidates if c.family == candidate_family]
         if include_generated:
-            candidates += generate_combination_candidates(frame, quantile=quantile)
+            # Quantiles come from the training rows only. Altering the holdout
+            # must not change a candidate's thresholds.
+            candidates += generate_combination_candidates(
+                training_frame(frame), quantile=quantile)
 
         result = self.discovery.run_campaign(
             frame=frame, dataset_id=dataset_id, cost=cost,
@@ -233,13 +288,18 @@ class ResearchService:
             spec = strategy_library().get(strategy_key)
             if spec is None:
                 raise ValueError(f"unknown strategy: {strategy_key}")
-        cost = cost_for(ds["asset_class"])
-        from pal.backtest.validation import chronological_split
+        cost = cost_for(ds["asset_class"], frame)
         split = chronological_split(len(frame), purge=5)
+        # A pre-specified run on a fresh dataset is one trial. Once other
+        # strategies have already been evaluated on this dataset, those trials
+        # count: reporting n_trials=1 would ignore the search that preceded
+        # this run. The unused strategy menu is not itself a completed search.
+        prior = self.experiments.distinct_strategy_keys(dataset_id)
+        n_trials = max(1, len(prior | {strategy_key}))
         return self.discovery.run_experiment(
             spec=spec, frame=frame, dataset_id=dataset_id, cost=cost,
             symbol=ds["symbol"], asset_class=ds["asset_class"], split=split,
-            walk_forward=True, n_trials=1, starting_equity=100_000.0,
+            walk_forward=True, n_trials=n_trials, starting_equity=100_000.0,
             notes="single experiment", data_provider=ds.get("provider"),
             dataset_hash=ds.get("normalized_hash"),
         )
@@ -274,7 +334,7 @@ class ResearchService:
         spec = strategy_library().get(strategy_key)
         if spec is None:
             raise ValueError(f"unknown strategy: {strategy_key}")
-        cost = cost_for(ds["asset_class"])
+        cost = cost_for(ds["asset_class"], frame)
         mult = point_value(ds["symbol"]) if ds["asset_class"] == "futures" else 1.0
         result = self.paper.run(spec=spec, frame=frame, symbol=ds["symbol"],
                                 cost=cost, dataset_id=dataset_id, multiplier=mult)
@@ -289,7 +349,7 @@ class ResearchService:
         spec = strategy_library().get(strategy_key)
         if spec is None:
             raise ValueError(f"unknown strategy: {strategy_key}")
-        cost = cost_for(ds["asset_class"])
+        cost = cost_for(ds["asset_class"], frame)
         feed = frame.to_dict("records")
         obs = self.forward.observe(spec=spec, symbol=ds["symbol"], feed=feed,
                                    cost=cost, feed_name=f"dataset:{dataset_id}")
@@ -306,24 +366,25 @@ class ResearchService:
                 details.append(d)
         return portfolio_exposure(details)
 
-    # -- scanner / screener ---------------------------------------------
-    def scan(self, *, preset: str | None = None, criteria: list[dict] | None = None,
-             symbols: list[str] | None = None, dataset_ids: list[int] | None = None,
-             record: bool = True, notes: str = "") -> dict:
+    # -- screener (declarative criteria) ---------------------------------
+    def screen(self, *, preset: str | None = None, criteria: list[dict] | None = None,
+               symbols: list[str] | None = None, dataset_ids: list[int] | None = None,
+               record: bool = True, notes: str = "") -> dict:
         """Screen the loaded datasets and optionally record the screen.
 
         ``preset`` names a built-in universe (see ``pal.scanner.PRESETS``);
         ``criteria`` overrides it with explicit rules. ``symbols`` restricts the
         screen to named symbols; ``dataset_ids`` restricts it to specific
         datasets. The report is always honest about criteria it could not
-        evaluate (see ``pal.scanner``).
+        evaluate (see ``pal.scanner``). This is the declarative screener, kept
+        separate from ``scan_market`` (the ranking scanner).
         """
         if criteria:
             rules = [Criterion.from_dict(d) for d in criteria]
         elif preset:
             rules = criteria_for_preset(preset)
         else:
-            raise ValueError("scan needs a preset or explicit criteria")
+            raise ValueError("screen needs a preset or explicit criteria")
 
         want = {s.upper() for s in symbols} if symbols else None
         wanted_ids = set(dataset_ids) if dataset_ids else None
@@ -343,12 +404,12 @@ class ResearchService:
         report["preset"] = preset
         report["screened_datasets"] = used_ids
         if record:
-            report["scan_id"] = self.scans.record(
+            report["scan_id"] = self.screens.record(
                 report=report, preset=preset, dataset_ids=used_ids, notes=notes)
         return report
 
-    def scan_history(self, limit: int = 25) -> dict:
-        return {"scans": self.scans.recent(limit=limit),
+    def screen_history(self, limit: int = 25) -> dict:
+        return {"scans": self.screens.recent(limit=limit),
                 "presets": sorted(PRESETS.keys())}
 
     # -- ranking ---------------------------------------------------------
@@ -364,4 +425,109 @@ class ResearchService:
             "ranked": [r.to_dict() for r in ranked[:limit]],
             "validated": [r.to_dict() for r in validated(ranked)[:limit]],
         }
+
+    def rank_setups(self, scan, *, catalysts=None, ldms_by_symbol=None,
+                    config=None) -> dict:
+        """Rank a scanner payload with catalyst events and LDMS components.
+
+        ``scan`` is a scanner ``ScanResult`` or the dict from its
+        ``to_dict()``. This does not place orders. Strategy ranking stays on
+        :meth:`ranking`.
+        """
+        from pal.ranking.setups import rank_scan
+
+        ranked, skipped = rank_scan(
+            scan, catalysts=catalysts, ldms_by_symbol=ldms_by_symbol, config=config)
+        return {
+            "live_trading": False,
+            "note": "Setup ranks are research scores. They do not place orders.",
+            "skipped": skipped,
+            "ranked": [row.to_dict() for row in ranked],
+        }
+
+    # -- LDMS ------------------------------------------------------------
+    def ldms(self, *, dataset_id: int | None = None) -> dict:
+        from pal.ldms.service import LDMSResearch
+        return LDMSResearch(self.db).dashboard(dataset_id=dataset_id)
+
+    def ldms_glossary(self) -> dict:
+        from pal.ldms.glossary import glossary
+        return glossary()
+
+    def ldms_journal_signals(self, *, dataset_id: int,
+                             families: list[str] | None = None) -> dict:
+        """Record every LDMS setup (taken and skipped) for a dataset."""
+        from pal.ldms.service import LDMSResearch
+        return LDMSResearch(self.db).journal_signals(dataset_id=dataset_id,
+                                                     families=families)
+
+    def ldms_journal_list(self, *, limit: int = 100,
+                          strategy_key: str | None = None) -> dict:
+        from pal.ldms.journal import list_signals, summary
+        return {"signals": list_signals(self.db, limit=limit,
+                                        strategy_key=strategy_key),
+                "summary": summary(self.db)}
+
+    def ldms_paper_trade(self, *, dataset_id: int, strategy_key: str,
+                         starting_equity: float = 100_000.0) -> dict:
+        """Paper-trade one LDMS variant through the simulated execution engine.
+
+        Simulation only. No brokerage connection, no live order routing.
+        """
+        from pal.ldms.strategies import ldms_library
+        from pal.paper.simulator import PaperExecution, PaperTrader
+
+        frame = self.data.load_frame(dataset_id)
+        if frame is None or frame.empty:
+            return {"error": f"dataset {dataset_id} not found or empty"}
+        ds = self.data.get_dataset(dataset_id)
+        cls = (ds.get("asset_class") if ds else "equity") or "equity"
+        spec = ldms_library(asset_class=cls).get(strategy_key)
+        if spec is None:
+            return {"error": f"unknown LDMS strategy_key: {strategy_key}"}
+        mult = point_value(ds["symbol"]) if cls == "futures" else 1.0
+        cost = cost_for(cls, frame)
+        execution = PaperExecution.from_cost(cost,
+                                             starting_equity=starting_equity,
+                                             multiplier=mult)
+        result = PaperTrader(self.db).run(
+            spec=spec, frame=frame, symbol=(ds.get("symbol") if ds else "") or "",
+            cost=cost, execution=execution, dataset_id=dataset_id,
+            multiplier=mult)
+        return {"live_trading": False, "simulated": True,
+                "strategy_key": strategy_key, **result.to_dict()}
+
+    def ldms_run_campaign(self, *, dataset_id: int, asset_class: str | None = None,
+                          families: list[str] | None = None,
+                          include_ablations: bool = False,
+                          notes: str = "") -> dict:
+        """Run the LDMS variants through the existing discovery engine.
+
+        Reuses ``DiscoveryEngine.run_campaign`` unchanged, so LDMS experiments
+        get the same chronological split, walk-forward folds, deflated Sharpe,
+        robustness battery and immutable persistence as every other strategy.
+        """
+        from pal.ldms.strategies import ablation_variants, ldms_library
+
+        frame = self.data.load_frame(dataset_id)
+        if frame is None or frame.empty:
+            return {"error": f"dataset {dataset_id} not found or empty"}
+        ds = self.data.get_dataset(dataset_id)
+        cls = asset_class or (ds.get("asset_class") if ds else "equity") or "equity"
+        fams = families or ["ldms_sweep_reversal", "ldms_continuation",
+                            "ldms_compression_expansion"]
+        pool = ldms_library(asset_class=cls)
+        candidates = [s for s in pool.values() if s.family in fams]
+        if include_ablations:
+            candidates += [s for s in ablation_variants(asset_class=cls)
+                           if s.family in fams]
+        out = self.discovery.run_campaign(
+            frame=frame, dataset_id=dataset_id, cost=cost_for(cls, frame),
+            symbol=(ds.get("symbol") if ds else "") or "", asset_class=cls,
+            candidates=candidates, notes=notes or "ldms campaign",
+            data_provider=(ds.get("source") if ds else None),
+        )
+        out["families"] = fams
+        out["asset_class"] = cls
+        return out
 
