@@ -8,7 +8,7 @@ market data or a live provider — so no claim is made that it works end to end 
 real data.
 
 Repository: `github.com/straightflushplumbing03/private-alpha-lab` (private).
-Test suite on 2026-11-15: **377 passed, 1 skipped**. CI: `.github/workflows/verify.yml`.
+Test suite on 2026-11-15: **456 passed, 1 skipped**. CI: `.github/workflows/verify.yml`.
 
 ## Phase 2 — data foundation
 
@@ -181,7 +181,7 @@ Test suite on 2026-11-15: **377 passed, 1 skipped**. CI: `.github/workflows/veri
 ## How to reproduce the evidence
 
 ```bash
-python -m pytest tests/ -q                 # 377 passed, 1 skipped (2026-11-15)
+python -m pytest tests/ -q                 # 456 passed, 1 skipped
 python scripts/verify_platform.py          # hard invariants; exits non-zero on breach
 python scripts/smoke_test.py               # end-to-end sanity check
 python -m pal.cli verify                   # readiness report
