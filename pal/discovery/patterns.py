@@ -21,6 +21,7 @@ import numpy as np
 import pandas as pd
 
 from pal.backtest.validation import bonferroni_p
+from pal.discovery.thresholds import entry_condition, is_binary
 from pal.features import registry
 
 
@@ -110,8 +111,18 @@ def discover_single_features(frame: pd.DataFrame, *, horizon: int = 5,
         valid = cond.notna() & fr.notna()
         if valid.sum() < 30:
             continue
-        thresh = cond[valid].quantile(quantile)
-        mask = valid & (cond >= thresh)
+        if is_binary(cond):
+            rate = float((cond[valid] == 1).mean())
+            if rate <= 0.01 or rate >= 0.99:
+                continue
+            mask = valid & (cond == 1)
+            condition = "== 1"
+        else:
+            thresh = cond[valid].quantile(quantile)
+            if float((cond[valid] >= thresh).mean()) >= 0.99:
+                continue
+            mask = valid & (cond >= thresh)
+            condition = f">= {thresh:.6g}"
         n = int(mask.sum())
         if n < 20:
             continue
@@ -119,7 +130,7 @@ def discover_single_features(frame: pd.DataFrame, *, horizon: int = 5,
         t, p = _tstat_and_p(vals, baseline)
         trials += 1
         results.append(FeatureSignal(
-            feature=name, condition=f">= {thresh:.6g}", n=n,
+            feature=name, condition=condition, n=n,
             hit_rate=round(n / int(valid.sum()), 6),
             mean_forward_return=round(float(vals.mean()), 8),
             baseline_return=round(baseline, 8),
@@ -157,13 +168,16 @@ def discover_combinations(frame: pd.DataFrame, *, horizon: int = 5,
             continue
         if series is None:
             continue
-        if series.dtype == bool:
-            series = series.astype(float)
         valid = series.notna() & fr.notna()
         if valid.sum() < 50:
             continue
-        thresh = series[valid].quantile(quantile)
-        masks[name] = ((valid & (series >= thresh)), f">= {thresh:.6g}")
+        rule = entry_condition(name, series.where(valid), quantile)
+        if rule is None:
+            continue
+        if rule.op == "==":
+            masks[name] = (valid & (series == rule.value), f"== {rule.value}")
+        else:
+            masks[name] = (valid & (series >= rule.value), f">= {rule.value}")
 
     results: list[ComboSignal] = []
     combos = itertools.combinations(sorted(masks.keys()), 2)

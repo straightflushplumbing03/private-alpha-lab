@@ -204,6 +204,20 @@ class ExperimentStore:
                 "SELECT * FROM trades WHERE experiment_id=? ORDER BY entry_ts", (exp_id,))
         return [dict(r) for r in rows]
 
+    def distinct_strategy_keys(self, dataset_id: int | None = None) -> set[str]:
+        """Strategy keys already stored, optionally for one dataset.
+
+        Used so a follow-up single experiment is deflated for the trials that
+        already ran, without treating an unused menu as a completed search.
+        """
+        if dataset_id is None:
+            rows = self.db.query("SELECT DISTINCT strategy_key FROM experiments")
+        else:
+            rows = self.db.query(
+                "SELECT DISTINCT strategy_key FROM experiments WHERE dataset_id=?",
+                (dataset_id,))
+        return {str(r["strategy_key"]) for r in rows}
+
     def counts(self) -> dict:
         total = self.db.query_one("SELECT COUNT(*) AS n FROM experiments")
         by_status = self.db.query(

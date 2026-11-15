@@ -20,6 +20,7 @@ import numpy as np
 import pandas as pd
 
 from pal.backtest.costs import CostModel, apply_fill
+from pal.data.float_pit import FLOAT_NOT_POINT_IN_TIME, float_backtest_warning
 from pal.backtest.metrics import Metrics, compute as compute_metrics
 from pal.strategies.spec import StrategySpec
 
@@ -52,6 +53,7 @@ class BacktestResult:
     equity_curve: list[dict] = field(default_factory=list)
     starting_equity: float = 100_000.0
     symbol: str = ""
+    warnings: list[str] = field(default_factory=list)
 
     def trade_dicts(self) -> list[dict]:
         return [t.to_dict() for t in self.trades]
@@ -230,5 +232,12 @@ def run_backtest(frame: pd.DataFrame, features: pd.DataFrame, spec: StrategySpec
         eq += t.net_pnl
         equity_curve.append({"ts": t.exit_ts, "equity": round(eq, 4)})
 
+    warning = float_backtest_warning(frame, spec.required_features)
+    warnings: list[str] = []
+    if warning:
+        warnings.append(warning)
+        metrics.extra["float_warning"] = FLOAT_NOT_POINT_IN_TIME
+        metrics.extra["float_point_in_time"] = False
     return BacktestResult(trades=trades, metrics=metrics, equity_curve=equity_curve,
-                          starting_equity=starting_equity, symbol=symbol)
+                          starting_equity=starting_equity, symbol=symbol,
+                          warnings=warnings)
