@@ -17,6 +17,8 @@ pal/
                        identity: security_master (CIK), ingest (manifest),
                        coverage (capability report), intraday (session plan),
                        edgar_universe, continuous (roll-aware futures)
+  catalyst/            filing, headline, and halt catalyst detection
+                       (reuses the EDGAR client; sources are injectable)
   features/            feature library (registered, testable)
 
   strategies/          strategy spec, built-in library, versioned registry
@@ -25,6 +27,7 @@ pal/
   experiments/         experiment/trade persistence
   paper/               paper-trading simulator
   ranking/             multi-measure scoring
+  scanner/             US equities screen (research only; no orders)
 
   api/                 ResearchService, DashboardService, Flask app
   web/                 dashboard HTML/CSS/JS

@@ -420,6 +420,22 @@ def create_app(db: Database, settings: Settings) -> Flask:
     def provider_budget():
         return jsonify(research.provider_budget())
 
+    # -- catalysts ------------------------------------------------------
+    @app.get("/api/catalysts")
+    @require_auth
+    def catalysts():
+        raw = (request.args.get("tickers") or request.args.get("ticker") or "").strip()
+        if not raw:
+            return jsonify({"error": "ticker or tickers is required"}), 400
+        try:
+            out = research.catalysts_for(
+                raw, start=request.args.get("start") or None,
+                end=request.args.get("end") or None,
+                freshness_hours=request.args.get("freshness_hours", type=float))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify(out)
+
     # -- universe --------------------------------------------------------
     @app.get("/api/universe")
     @require_auth

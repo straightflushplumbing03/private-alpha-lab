@@ -1,0 +1,71 @@
+[
+  {
+    "content": {
+      "title": "ABCD Announces Registered Direct Offering",
+      "summary": "ABCD Therapeutics announced a registered direct offering of common stock.",
+      "pubDate": "2024-03-05T15:30:00Z",
+      "canonicalUrl": {"url": "https://www.businesswire.com/news/abcd-rd"},
+      "provider": {"displayName": "Business Wire"}
+    }
+  },
+  {
+    "content": {
+      "title": "ABCD reportedly considering a reverse split",
+      "summary": "Sources say the company is exploring a reverse stock split.",
+      "pubDate": "2024-03-11T18:00:00Z",
+      "canonicalUrl": {"url": "https://news.example.com/abcd-rumor"},
+      "provider": {"displayName": "Example Desk"}
+    }
+  },
+  {
+    "title": "On May 15 ABCD priced a registered direct offering",
+    "summary": "The deal was priced on May 15.",
+    "link": "https://www.reuters.com/abcd-priced",
+    "publisher": "Reuters",
+    "providerPublishTime": 1710514800,
+    "relatedTickers": ["ABCD"]
+  },
+  {
+    "content": {
+      "title": "ABCD may announce an offering next month",
+      "summary": "The company may sell shares, people familiar with the matter said.",
+      "pubDate": "2024-03-10T12:00:00Z",
+      "clickThroughUrl": {"url": "https://news.example.com/abcd-may"},
+      "provider": {"displayName": "Example Desk"}
+    }
+  },
+  {
+    "content": {
+      "title": "ABCD won a local business award",
+      "summary": "The trophy was presented downtown.",
+      "pubDate": "2024-03-12T12:00:00Z",
+      "canonicalUrl": {"url": "https://news.example.com/abcd-award"},
+      "provider": {"displayName": "Example Desk"}
+    }
+  },
+  {
+    "content": {
+      "title": "ABCD trading halt lifted after the company issued a statement",
+      "summary": "Trading resumed after the halt.",
+      "pubDate": "2024-03-06T16:00:00Z",
+      "canonicalUrl": {"url": "https://news.example.com/abcd-halt"}
+    }
+  },
+  {
+    "content": {
+      "title": "ABCD announces an offering",
+      "summary": "Details were not included.",
+      "pubDate": "2024-03-09T12:00:00Z",
+      "provider": {"displayName": "Example Desk"}
+    }
+  },
+  {
+    "content": {
+      "title": "ABCD announces a registered direct offering",
+      "summary": "This timestamp is in the future and must not be emitted.",
+      "pubDate": "2030-01-01T00:00:00Z",
+      "canonicalUrl": {"url": "https://www.businesswire.com/news/future"},
+      "provider": {"displayName": "Business Wire"}
+    }
+  }
+]
