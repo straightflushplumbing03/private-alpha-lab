@@ -12,4 +12,4 @@ services:
       - key: PAL_DATA_DIR
         value: /tmp/pal
       - key: PYTHON_VERSION
-        value: 3.11.0
+        value: 3.12.0
