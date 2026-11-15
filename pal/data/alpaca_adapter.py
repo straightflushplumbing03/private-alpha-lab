@@ -128,7 +128,8 @@ class AlpacaIexAdapter:
             license="Alpaca Market Data, free IEX feed. Not the paid SIP feed.",
             limitations=(
                 "Free IEX feed only. Not the consolidated tape. No float and no "
-                "premarket volume on the bar request. Market data only."
+                "premarket volume on the bar request. Market data only, never a "
+                "trading connection."
             ),
             warnings="; ".join(rep.warnings),
             corporate_action="raw (adjustment=raw)",

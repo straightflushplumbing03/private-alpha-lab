@@ -23,7 +23,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from pal.backtest.costs import EQUITY_DEFAULT, FUTURES_DEFAULT  # noqa: E402
 from pal.config import assert_research_only, load_settings  # noqa: E402
 from pal.data.alpaca_adapter import (  # noqa: E402
-    DATA_HOST, FEED, TRADING_HOSTS, assert_market_data_url,
+    DATA_HOST,
+    FEED,
+    TRADING_HOSTS,
+    assert_market_data_url,
 )
 from pal.data.service import FREE_ADAPTERS, PAID_ADAPTERS, get_adapter  # noqa: E402
 from pal.data.universe import Universe  # noqa: E402
@@ -84,18 +87,21 @@ def main() -> int:
             hard_fail.append(f"paid adapter {name} reachable")
         except ValueError:
             adapters[name] = "blocked (paid, requires approval)"
-    if FEED != "iex":
-        hard_fail.append("Alpaca feed is not locked to free IEX")
+    if "alpaca" in PAID_ADAPTERS:
+        hard_fail.append("alpaca is classified as a paid adapter")
+    # Market data only. The trading hosts and the alpaca SDK stay forbidden.
     try:
         assert_market_data_url(f"https://{DATA_HOST}/v2/stocks/bars")
+        if FEED != "iex":
+            hard_fail.append("Alpaca feed is not locked to free IEX")
+        for host in TRADING_HOSTS:
+            try:
+                assert_market_data_url(f"https://{host}/v2/orders")
+                hard_fail.append(f"Alpaca trading host was accepted: {host}")
+            except ValueError:
+                pass
     except ValueError as exc:
         hard_fail.append(f"Alpaca market-data URL was refused: {exc}")
-    for host in TRADING_HOSTS:
-        try:
-            assert_market_data_url(f"https://{host}/v2/orders")
-            hard_fail.append(f"Alpaca trading host was accepted: {host}")
-        except ValueError:
-            pass
     report["adapters"] = adapters
     print(json.dumps(adapters, indent=2))
 

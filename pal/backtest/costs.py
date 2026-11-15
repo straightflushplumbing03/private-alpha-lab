@@ -55,6 +55,50 @@ class CostModel:
 EQUITY_DEFAULT = CostModel(commission_per_unit=0.005, spread_bps=2.0, slippage_bps=3.0)
 FUTURES_DEFAULT = CostModel(commission_per_unit=2.5, spread_bps=1.0, slippage_bps=1.5, min_tick=0.25)
 
+# Sub-$5 floor, per side: 10 bps of spread/cost and 25 bps of slippage.
+# Large-cap names (price >= $5) stay on EQUITY_DEFAULT.
+_SUB5_SPREAD_BPS = 10.0
+_SUB5_SLIPPAGE_BPS = 25.0
+
+
+def equity_cost_model(price: float, avg_dollar_volume: float | None = None) -> CostModel:
+    """Price- and liquidity-aware equity cost.
+
+    Prices at or above $5 return :data:`EQUITY_DEFAULT` unchanged (2 bps spread
+    and 3 bps slippage). Below $5 the floor is 10 bps spread and 25 bps
+    slippage per side, wider still under $2 and under $1, and wider again when
+    median dollar volume is thin. Futures should keep using
+    :data:`FUTURES_DEFAULT`.
+    """
+    try:
+        px = float(price)
+    except (TypeError, ValueError):
+        return EQUITY_DEFAULT
+    if px != px or px >= 5.0:  # NaN or large-cap / above the small-cap band
+        return EQUITY_DEFAULT
+    spread = _SUB5_SPREAD_BPS
+    slippage = _SUB5_SLIPPAGE_BPS
+    if px < 1.0:
+        spread, slippage = 20.0, 50.0
+    elif px < 2.0:
+        spread, slippage = 15.0, 35.0
+    if avg_dollar_volume is not None:
+        try:
+            dv = float(avg_dollar_volume)
+        except (TypeError, ValueError):
+            dv = float("nan")
+        if dv == dv:
+            if dv < 100_000:
+                slippage += 15.0
+            elif dv < 500_000:
+                slippage += 5.0
+    return CostModel(
+        commission_per_unit=EQUITY_DEFAULT.commission_per_unit,
+        spread_bps=spread,
+        slippage_bps=slippage,
+        min_tick=EQUITY_DEFAULT.min_tick,
+    )
+
 
 def apply_fill(price: float, direction: int, side: int, cost: CostModel) -> float:
     """Return a filled price after spread+slippage.

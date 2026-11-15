@@ -495,13 +495,19 @@ def test_opening_range_windows_and_pending_state():
     assert check(thirty, "opening_range").details["orb_high"] == pytest.approx(2.1)
 
 
-def test_opening_range_is_not_the_running_high_feature():
+def test_opening_range_feature_is_not_the_scanner_check():
+    """The feature waits for the 15-minute cash window. The scanner does too.
+
+    At 09:35 both are still incomplete: the feature is 0 because the opening
+    range has not closed, and the scanner's own 15-minute check is pending.
+    The scanner does not read ``opening_range_breakout``.
+    """
     rows = [
         bar("2024-06-04", 9, 30, 1.5, 100, high=2.0, low=1.4),
         bar("2024-06-04", 9, 35, 2.1, 100, high=2.2, low=1.6),
     ]
     frame = frame_from(rows)
-    assert int(compute(frame, ["opening_range_breakout"])["opening_range_breakout"].iloc[-1]) == 1
+    assert int(compute(frame, ["opening_range_breakout"])["opening_range_breakout"].iloc[-1]) == 0
     row = scan(frame, configured(opening_range={"window_minutes": 15}))
     assert check(row, "opening_range").status == "pending"
 

@@ -22,6 +22,7 @@ import dataclasses
 import pandas as pd
 
 from pal.backtest.costs import CostModel
+from pal.data.float_pit import float_backtest_warning
 from pal.backtest.engine import run_backtest
 from pal.backtest.regimes import regime_breakdown
 from pal.backtest.robustness import classify_robustness, run_perturbations
@@ -38,8 +39,23 @@ from pal.features import compute as compute_features
 from pal.features import registry as feature_registry
 from pal.strategies.library import library as strategy_library
 from pal.strategies.registry import StrategyRegistry
-from pal.strategies.spec import Condition, StrategySpec
+from pal.discovery.thresholds import entry_condition, exit_condition
+from pal.strategies.spec import StrategySpec
 from pal.version import SOFTWARE_VERSION
+
+
+def training_frame(frame: pd.DataFrame, *, purge: int = 5, train: float = 0.5,
+                   validation: float = 0.2, test: float = 0.15,
+                   holdout: float = 0.15) -> pd.DataFrame:
+    """Rows whose quantiles may be used to build candidates.
+
+    Test and holdout rows are excluded. Thresholds fit on them would leak the
+    evaluation sample into the strategy definition.
+    """
+    split = chronological_split(
+        len(frame), train=train, validation=validation, test=test,
+        holdout=holdout, purge=purge)
+    return slice_frame(frame, split.train)
 
 
 def generate_combination_candidates(frame: pd.DataFrame, *, direction: int = 1,
@@ -51,9 +67,11 @@ def generate_combination_candidates(frame: pd.DataFrame, *, direction: int = 1,
                                     limit: int = 40) -> list[StrategySpec]:
     """Build candidate strategies from thresholded feature combinations.
 
-    Thresholds are data-derived quantiles of each feature (so the candidate set
-    is reproducible from the dataset), and every generated candidate is labelled
-    with its configurable parameters so the search is auditable.
+    Thresholds are data-derived quantiles of each feature on the frame that is
+    passed in. Pass :func:`training_frame` so test and holdout rows are not
+    part of the threshold. Binary flags use ``== 1`` rather than a quantile
+    that is vacuous when the flag is usually zero. Every generated candidate
+    is labelled with its parameters so the search is auditable.
     """
     feature_sets = feature_sets or [
         ("rel_volume", "opening_range_breakout"),
@@ -74,6 +92,7 @@ def generate_combination_candidates(frame: pd.DataFrame, *, direction: int = 1,
     specs: list[StrategySpec] = []
     for fs in feature_sets:
         conds: list[Condition] = []
+        first_series = None
         ok = True
         for name in fs:
             spec = feature_registry().get(name)
@@ -85,20 +104,21 @@ def generate_combination_candidates(frame: pd.DataFrame, *, direction: int = 1,
             except Exception:
                 ok = False
                 break
-            if series is None or series.notna().sum() < 30:
+            cond = entry_condition(name, series, quantile) if series is not None else None
+            if cond is None:
                 ok = False
                 break
-            if series.dtype == bool:
-                conds.append(Condition(name, "==", 1))
-            else:
-                thresh = float(series.dropna().quantile(quantile))
-                conds.append(Condition(name, ">=", round(thresh, 6)))
-        if not ok or not conds:
+            if first_series is None:
+                first_series = series
+            conds.append(cond)
+        if not ok or not conds or first_series is None:
             continue
+        exit_cond = exit_condition(conds[0], first_series)
+        exits = [exit_cond] if exit_cond is not None else []
         key = "combo_" + "_".join(fs) + f"_q{int(quantile * 100)}_{'L' if direction > 0 else 'S'}"
         specs.append(StrategySpec(
             key=key, direction=direction, entry=conds,
-            exit=[Condition(conds[0].feature, "<=", conds[0].value)],
+            exit=exits,
             stop_loss_pct=stop_loss_pct, take_profit_pct=take_profit_pct,
             max_hold_bars=max_hold_bars,
             description=f"Generated combination: {', '.join(fs)}",
@@ -183,6 +203,9 @@ class DiscoveryEngine:
                        dataset_hash: str | None = None,
                        robustness: bool = True) -> dict:
         sv_id, sv_version = self.registry.register(spec)
+        float_warning = float_backtest_warning(frame, spec.required_features)
+        if float_warning and float_warning not in (notes or ""):
+            notes = f"{notes} | {float_warning}" if notes else float_warning
         feats = compute_features(frame, spec.required_features)
         # Futures P&L is in points; the contract multiplier converts it to
         # currency. Equities use 1.0.
@@ -307,6 +330,9 @@ class DiscoveryEngine:
             "holdout": holdout_metrics, "regime": regime,
             "robustness": robust,
         }
+        if float_warning:
+            validation_cfg["float_warning"] = float_warning
+            validation_cfg["float_point_in_time"] = False
         run_id = self.store.create(
             strategy_key=spec.key, strategy_version=sv_version, dataset_id=dataset_id,
             params={"config": spec.config(), "hypothesis": spec.hypothesis,
@@ -340,6 +366,7 @@ class DiscoveryEngine:
             "robustness": robust,
             "config": spec.config(),
             "hypothesis": spec.hypothesis,
+            "warnings": [float_warning] if float_warning else [],
         }
 
 

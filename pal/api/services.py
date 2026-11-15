@@ -5,7 +5,10 @@ and the command line cannot drift apart.
 """
 from __future__ import annotations
 
-from pal.backtest.costs import EQUITY_DEFAULT, FUTURES_DEFAULT, CostModel
+import pandas as pd
+
+from pal.backtest.costs import EQUITY_DEFAULT, FUTURES_DEFAULT, CostModel, equity_cost_model
+from pal.backtest.validation import chronological_split, slice_frame
 from pal.data.budget import ProviderBudget
 from pal.data.coverage import CoverageReport
 from pal.data.futures import point_value
@@ -15,7 +18,11 @@ from pal.data.security_master import SecurityMaster
 from pal.data.service import MarketDataService
 from pal.data.universe import Universe
 from pal.db import Database
-from pal.discovery.engine import DiscoveryEngine, generate_combination_candidates
+from pal.discovery.engine import (
+    DiscoveryEngine,
+    generate_combination_candidates,
+    training_frame,
+)
 from pal.discovery.patterns import (
     compare_single_vs_combo,
     discover_combinations,
@@ -30,8 +37,34 @@ from pal.strategies.registry import StrategyRegistry
 from pal.strategies.spec import StrategySpec
 
 
-def cost_for(asset_class: str) -> CostModel:
-    return FUTURES_DEFAULT if asset_class == "futures" else EQUITY_DEFAULT
+def cost_for(asset_class: str, frame: pd.DataFrame | None = None) -> CostModel:
+    """Cost model for an asset class.
+
+    Futures keep the futures default. Equities with no price sample keep the
+    large-cap default. When bars are available the equity tier is chosen from
+    the training-sample median price and dollar volume, so a sub-$5 name does
+    not inherit the 2 bp / 3 bp large-cap assumption and the holdout does not
+    choose the tier.
+    """
+    if asset_class == "futures":
+        return FUTURES_DEFAULT
+    if frame is None or frame.empty or "close" not in frame.columns:
+        return EQUITY_DEFAULT
+    sample = frame
+    if len(frame) >= 20:
+        split = chronological_split(len(frame), purge=0)
+        train = slice_frame(frame, split.train)
+        if not train.empty:
+            sample = train
+    close = pd.to_numeric(sample["close"], errors="coerce")
+    price = float(close.median()) if close.notna().any() else float("nan")
+    dollar_volume = None
+    if "volume" in sample.columns:
+        volume = pd.to_numeric(sample["volume"], errors="coerce")
+        dv = close * volume
+        if dv.notna().any():
+            dollar_volume = float(dv.median())
+    return equity_cost_model(price, avg_dollar_volume=dollar_volume)
 
 
 class ResearchService:
@@ -183,7 +216,7 @@ class ResearchService:
         if frame.empty:
             raise ValueError("dataset has no bars")
         asset_class = asset_class or ds["asset_class"] or "equity"
-        cost = cost_for(asset_class)
+        cost = cost_for(asset_class, frame)
 
         # Prefer the hypotheses written for this asset class so equities and
         # futures are researched separately, as required.
@@ -192,7 +225,10 @@ class ResearchService:
         if candidate_family:
             candidates = [c for c in candidates if c.family == candidate_family]
         if include_generated:
-            candidates += generate_combination_candidates(frame, quantile=quantile)
+            # Quantiles come from the training rows only. Altering the holdout
+            # must not change a candidate's thresholds.
+            candidates += generate_combination_candidates(
+                training_frame(frame), quantile=quantile)
 
         result = self.discovery.run_campaign(
             frame=frame, dataset_id=dataset_id, cost=cost,
@@ -223,13 +259,18 @@ class ResearchService:
             spec = strategy_library().get(strategy_key)
             if spec is None:
                 raise ValueError(f"unknown strategy: {strategy_key}")
-        cost = cost_for(ds["asset_class"])
-        from pal.backtest.validation import chronological_split
+        cost = cost_for(ds["asset_class"], frame)
         split = chronological_split(len(frame), purge=5)
+        # A pre-specified run on a fresh dataset is one trial. Once other
+        # strategies have already been evaluated on this dataset, those trials
+        # count: reporting n_trials=1 would ignore the search that preceded
+        # this run. The unused strategy menu is not itself a completed search.
+        prior = self.experiments.distinct_strategy_keys(dataset_id)
+        n_trials = max(1, len(prior | {strategy_key}))
         return self.discovery.run_experiment(
             spec=spec, frame=frame, dataset_id=dataset_id, cost=cost,
             symbol=ds["symbol"], asset_class=ds["asset_class"], split=split,
-            walk_forward=True, n_trials=1, starting_equity=100_000.0,
+            walk_forward=True, n_trials=n_trials, starting_equity=100_000.0,
             notes="single experiment", data_provider=ds.get("provider"),
             dataset_hash=ds.get("normalized_hash"),
         )
@@ -264,7 +305,7 @@ class ResearchService:
         spec = strategy_library().get(strategy_key)
         if spec is None:
             raise ValueError(f"unknown strategy: {strategy_key}")
-        cost = cost_for(ds["asset_class"])
+        cost = cost_for(ds["asset_class"], frame)
         mult = point_value(ds["symbol"]) if ds["asset_class"] == "futures" else 1.0
         result = self.paper.run(spec=spec, frame=frame, symbol=ds["symbol"],
                                 cost=cost, dataset_id=dataset_id, multiplier=mult)
@@ -279,7 +320,7 @@ class ResearchService:
         spec = strategy_library().get(strategy_key)
         if spec is None:
             raise ValueError(f"unknown strategy: {strategy_key}")
-        cost = cost_for(ds["asset_class"])
+        cost = cost_for(ds["asset_class"], frame)
         feed = frame.to_dict("records")
         obs = self.forward.observe(spec=spec, symbol=ds["symbol"], feed=feed,
                                    cost=cost, feed_name=f"dataset:{dataset_id}")
@@ -370,12 +411,13 @@ class ResearchService:
         if spec is None:
             return {"error": f"unknown LDMS strategy_key: {strategy_key}"}
         mult = point_value(ds["symbol"]) if cls == "futures" else 1.0
-        execution = PaperExecution.from_cost(cost_for(cls),
+        cost = cost_for(cls, frame)
+        execution = PaperExecution.from_cost(cost,
                                              starting_equity=starting_equity,
                                              multiplier=mult)
         result = PaperTrader(self.db).run(
             spec=spec, frame=frame, symbol=(ds.get("symbol") if ds else "") or "",
-            cost=cost_for(cls), execution=execution, dataset_id=dataset_id,
+            cost=cost, execution=execution, dataset_id=dataset_id,
             multiplier=mult)
         return {"live_trading": False, "simulated": True,
                 "strategy_key": strategy_key, **result.to_dict()}
@@ -405,7 +447,7 @@ class ResearchService:
             candidates += [s for s in ablation_variants(asset_class=cls)
                            if s.family in fams]
         out = self.discovery.run_campaign(
-            frame=frame, dataset_id=dataset_id, cost=cost_for(cls),
+            frame=frame, dataset_id=dataset_id, cost=cost_for(cls, frame),
             symbol=(ds.get("symbol") if ds else "") or "", asset_class=cls,
             candidates=candidates, notes=notes or "ldms campaign",
             data_provider=(ds.get("source") if ds else None),

@@ -16,5 +16,10 @@ yfinance>=0.2,<2
 # is not required, but it makes small-sample p-values exact.
 scipy>=1.11,<2
 
+# Exchange holidays and early closes (XNYS, CMES). Session clocks still work
+# from the zone database when this package is absent; the holiday list is then
+# the bounded fallback in pal/data/sessions.py.
+exchange_calendars>=4.5,<5
+
 # Testing
 pytest>=7.4,<10
