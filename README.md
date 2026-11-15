@@ -24,7 +24,7 @@ measures, and **paper-trades** the survivors.
 | 6. Paper trading simulator | working | `pal/paper/` |
 | 7. Strategy ranking | working | `pal/ranking/` |
 | 8. Security, auth, backups, logging | working | `pal/security/`, `pal/db/`, `pal/logging_setup.py` |
-| 9. US equities scanner | working | `pal/scanner/` |
+| 9. US equities scanner and bar screener | working | `pal/scanner/` |
 | 10. LDMS master strategy (3 families, scoring, risk, journal) | working | `pal/ldms/` (see [`docs/LDMS.md`](docs/LDMS.md)) |
 
 Every experiment is stored, including ones that produced no trades or lost
@@ -63,7 +63,7 @@ python -m pal.cli serve
 Run the tests:
 
 ```bash
-python -m pytest tests/ -q          # 419 passed, 1 skipped (live catalyst)
+python -m pytest tests/ -q          # 462 passed, 1 skipped (live catalyst)
 python scripts/smoke_test.py        # end-to-end sanity check
 python scripts/verify_platform.py   # safety invariants + HTTP headers
 ```
@@ -89,7 +89,7 @@ python -m pal.cli budget                     # provider spend and caps
 python -m pal.cli rank                       # rank all stored experiments
 python -m pal.cli scan                       # rank stored equities (no orders)
 python -m pal.cli scan --save                # append the run to scan history
-python -m pal.cli scan --preset equity-smallcap  # strict: missing float/premarket is not a match
+python -m pal.cli scan --preset equity-smallcap  # scanner preset: strict small-cap checks
 python -m pal.cli scan-history               # list saved scans
 python -m pal.cli futures --root MNQ --start 2024-01-01 --end 2024-12-31  # contract specs + rolls
 python -m pal.cli lookahead --dataset N      # audit features for look-ahead leakage
@@ -101,6 +101,11 @@ python -m pal.cli identity --resolve AAPL --as-of 2024-06-01       # which compa
 python -m pal.cli identity --cik 320193                            # symbol + name history
 python -m pal.cli catalysts --ticker ABCD --start 2024-03-01 --end 2024-04-01
 python -m pal.cli coverage --text                                  # loaded data + unmet capabilities
+python -m pal.cli pit --list                                        # free PIT universe sources + licences
+python -m pal.cli pit --cache-dir .cache --enrich-cik               # build survivorship-bias-free universe
+python -m pal.cli screen --preset equity-smallcap                 # screen loaded datasets (reports 'degraded' if float/premarket missing)
+python -m pal.cli screen --criteria '[{"feature":"close","op":"between","value":0.5,"value2":5}]'
+python -m pal.cli screen-history                                  # recorded screens (append-only)
 python -m pal.cli ingest-history                                   # ingestion manifest (incl. failures)
 python -m pal.cli intraday-plan --symbol AAPL --interval 5m --start 2024-01-01 --end 2024-02-01
 python -m pal.cli ldms --variants            # LDMS families: liquidity sweep, continuation, compression

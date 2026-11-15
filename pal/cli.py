@@ -305,6 +305,126 @@ def cmd_scan_history(args) -> int:
     return 0
 
 
+def cmd_screen(args) -> int:
+    """Screen loaded datasets against a universe preset or explicit criteria."""
+    svc = ResearchService(_db())
+    criteria = None
+    if args.criteria:
+        try:
+            criteria = json.loads(args.criteria)
+        except json.JSONDecodeError as exc:
+            print(f"--criteria must be JSON: {exc}", file=sys.stderr)
+            return 2
+    if not args.preset and not criteria:
+        print("screen needs --preset or --criteria", file=sys.stderr)
+        return 2
+    try:
+        out = svc.screen(preset=args.preset, criteria=criteria,
+                         symbols=args.symbol, dataset_ids=args.dataset,
+                         record=not args.no_record, notes=args.notes)
+    except (ValueError, KeyError) as exc:
+        print(f"screen failed: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(out, indent=2))
+        return 0
+
+    c = out["counts"]
+    print(f"screen status: {out['status']}  "
+          f"(screened {c['screened']}, matched {c['matched']}, "
+          f"degraded {c['degraded']}, rejected {c['rejected']})")
+    if out.get("preset"):
+        print(f"preset: {out['preset']}")
+    if out["matched"]:
+        print("\nmatched:")
+        for r in out["matched"]:
+            print(f"  {r['symbol']:10s} close={r['close']} as_of={r['as_of']}")
+    if out["degraded"]:
+        print("\ndegraded (cannot be fully evaluated — NOT a match):")
+        for r in out["degraded"]:
+            print(f"  {r['symbol']:10s} missing: {','.join(r['missing_features'])}")
+    for note in out["notes"]:
+        print(f"note: {note}")
+    if out.get("scan_id"):
+        print(f"\nrecorded as {out['scan_id']}")
+    return 0
+
+
+def cmd_screen_history(args) -> int:
+    """Show recorded declarative screens. Research history only."""
+    svc = ResearchService(_db())
+    out = svc.screen_history(limit=args.limit)
+    if args.json:
+        print(json.dumps(out, indent=2))
+        return 0
+    if not out["scans"]:
+        print("no screens recorded yet")
+    for s in out["scans"]:
+        counts = s.get("counts") or {}
+        print(f"{s['created_at']}  {s['scan_id']}  preset={s.get('preset')}  "
+              f"status={s['status']}  matched={counts.get('matched')}  "
+              f"degraded={counts.get('degraded')}")
+    print(f"\npresets: {', '.join(out['presets'])}")
+    return 0
+
+
+def cmd_pit(args) -> int:
+    """List or build free point-in-time universe sources."""
+    svc = ResearchService(_db())
+
+    if args.list:
+        for s in svc.pit_sources():
+            lic = s["license"] or "NONE (not redistributable)"
+            flag = "usable" if s["redistributable"] else "REFUSED by default"
+            print(f"{s['key']:26s} [{flag}]  license={lic}")
+            print(f"    {s['title']}")
+            print(f"    {s['page']}")
+            print(f"    coverage: {s['coverage']}")
+            print(f"    limits:   {s['limitations']}")
+        return 0
+
+    try:
+        out = svc.build_pit_universe(sources=args.source, cache_dir=args.cache_dir,
+                                     export_csv=args.export_csv,
+                                     allow_unlicensed=args.allow_unlicensed)
+    except (ValueError, OSError) as exc:
+        print(f"PIT build failed: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(out, indent=2))
+        return 0
+
+    for s in out["sources"]:
+        print(f"{s['source']:26s} parsed={s['parsed_rows']:5d} license={s['license']}")
+    for r in out["refused"]:
+        print(f"refused {r['source']}: {r['reason']}")
+    m = out["merge"]
+    print(f"\nmerge: {m['windows_before']} source windows -> {m['windows_after']} "
+          f"(collapsed {m['collapsed']}), inserted {m['inserted']}, "
+          f"skipped {m['skipped_existing']}")
+    if m["conflicts"]:
+        print(f"source conflicts (end-date disagreements): {len(m['conflicts'])}")
+    t = out["totals"]
+    print(f"totals: rows={t['membership_rows']} symbols={t['distinct_symbols']} "
+          f"delisted_rows={t['delisted_rows']} with_cik={t['rows_with_cik']}")
+    print(f"ticker reuse: {out['ticker_reuse']['reused_symbols']} symbols span >1 window")
+    for g in out["gaps"]:
+        print(f"gap: {g}")
+    if args.enrich_cik:
+        try:
+            e = svc.enrich_pit_cik()
+        except Exception as exc:  # noqa: BLE001 - reported, not fatal
+            print(f"CIK enrichment failed: {exc}", file=sys.stderr)
+            return 1
+        print(f"\nCIK enrichment: candidates={e['candidates']} enriched={e['enriched']} "
+              f"unmatched={e['unmatched']}")
+        print(f"note: {e['note']}")
+    return 0
+
+
+
 def cmd_rank(args) -> int:
     db = _db()
     svc = ResearchService(db)
@@ -773,6 +893,45 @@ def build_parser() -> argparse.ArgumentParser:
     sh.add_argument("--scan-id", dest="scan_id", help="print one saved scan")
     sh.add_argument("--json", action="store_true")
     sh.set_defaults(func=cmd_scan_history)
+
+    sr = sub.add_parser(
+        "screen",
+        help="screen loaded bars against declarative criteria (does not place orders)",
+    )
+    sr.add_argument("--preset", choices=["equity-smallcap", "equity-liquid",
+                                         "futures-index"],
+                    help="built-in universe preset")
+    sr.add_argument("--criteria", help="explicit screening criteria as a JSON list")
+    sr.add_argument("--symbol", action="append",
+                    help="restrict the screen to a symbol (repeatable)")
+    sr.add_argument("--dataset", action="append", type=int,
+                    help="dataset id to screen (repeatable)")
+    sr.add_argument("--notes", default="", help="free-text note stored with the screen")
+    sr.add_argument("--no-record", dest="no_record", action="store_true",
+                    help="do not write the screen to the append-only screen log")
+    sr.add_argument("--json", action="store_true", help="print the full report as JSON")
+    sr.set_defaults(func=cmd_screen)
+
+    srh = sub.add_parser("screen-history", help="list recorded screens (append-only)")
+    srh.add_argument("--limit", type=int, default=25)
+    srh.add_argument("--json", action="store_true")
+    srh.set_defaults(func=cmd_screen_history)
+
+    pit = sub.add_parser("pit", help="list or build free point-in-time universe sources")
+    pit.add_argument("--list", action="store_true",
+                     help="list known sources, licences and coverage")
+    pit.add_argument("--source", action="append",
+                     help="source key to build (repeatable; default: all redistributable)")
+    pit.add_argument("--cache-dir", dest="cache_dir",
+                     help="cache directory for downloaded source files")
+    pit.add_argument("--export-csv", dest="export_csv",
+                     help="write the merged PIT universe to a CSV")
+    pit.add_argument("--allow-unlicensed", dest="allow_unlicensed", action="store_true",
+                     help="fetch sources with no licence (refused by default)")
+    pit.add_argument("--enrich-cik", dest="enrich_cik", action="store_true",
+                     help="attach SEC CIK to membership rows where known")
+    pit.add_argument("--json", action="store_true", help="print the report as JSON")
+    pit.set_defaults(func=cmd_pit)
 
     b = sub.add_parser("backup", help="back up the database")
     b.add_argument("--keep", type=int, default=10)

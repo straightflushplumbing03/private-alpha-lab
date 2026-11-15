@@ -48,6 +48,12 @@ jobs:
           python -m pal.cli forward --dataset 1 --strategy fut_vwap_reversion
           python -m pal.cli futures --root MNQ --start 2024-01-01 --end 2024-12-31
           python -m pal.cli lookahead --dataset 1
+          python -m pal.cli scan --symbols ABCD
+          python -m pal.cli scan-history
+          python -m pal.cli screen --preset futures-index
+          python -m pal.cli screen-history
+          python -m pal.cli universe --csv data/pit/universe_pit.csv
+          python -m pal.cli universe --as-of 2000-01-03
           python -m pal.cli backup
           python -m pal.cli verify
 

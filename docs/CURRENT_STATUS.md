@@ -268,7 +268,7 @@ to **fail** on the pre-fix code and **pass** after. Suite: 238 → **240 passing
 
 ## 9. Correctness pass (2026-11-15)
 
-Verified on this tree: `python -m pytest tests/ -q` → **377 passed, 1 skipped**
+Verified on this tree: `python -m pytest tests/ -q` → **462 passed, 1 skipped**
 (360 collected before this pass, of which 359 passed and 1 skipped).
 `scripts/verify_platform.py` and `scripts/smoke_test.py` both exit 0. The
 look-ahead audit in `verify_platform.py` checked 78 features and stayed clean.
