@@ -104,6 +104,24 @@ class Settings:
         default_factory=lambda: os.environ.get("MASSIVE_API_KEY", "")
     )
 
+    # SEC EDGAR fair-access identity. Empty means the EDGAR client default
+    # (a descriptive User-Agent). Override with a real contact address when
+    # running catalyst scans at any volume. PAL_SEC_USER_AGENT wins; the
+    # EDGAR_USER_AGENT alias is accepted so existing shell profiles work.
+    sec_user_agent: str = field(default_factory=lambda: (
+        os.environ.get("PAL_SEC_USER_AGENT")
+        or os.environ.get("EDGAR_USER_AGENT")
+        or ""
+    ).strip())
+    # A catalyst older than this many hours is flagged stale. It is still
+    # returned: staleness is a flag, not a reason to hide the filing.
+    catalyst_freshness_hours: float = field(
+        default_factory=lambda: _env_float("PAL_CATALYST_FRESHNESS_HOURS", 72.0)
+    )
+    catalyst_lookback_days: int = field(
+        default_factory=lambda: _env_int("PAL_CATALYST_LOOKBACK_DAYS", 30)
+    )
+
     @property
     def resolved_db_path(self) -> Path:
         return self.db_path or (self.data_dir / "pal.sqlite3")
