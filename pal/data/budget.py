@@ -32,9 +32,11 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
-# Providers that cost money. Free sources (synthetic, csv, stooq) are absent.
+# Providers that cost money. Free sources (synthetic, csv, stooq, yfinance,
+# and Alpaca's free IEX market-data feed) are absent. Alpaca's paid SIP feed
+# is not used; the adapter locks the feed to IEX.
 PAID_PROVIDERS = {
-    "alpha_vantage", "polygon", "finnhub", "alpaca", "databento", "massive",
+    "alpha_vantage", "polygon", "finnhub", "databento", "massive",
     "tiingo", "iex", "intrinio", "quandl", "nasdaq_data_link",
 }
 
