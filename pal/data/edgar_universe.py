@@ -169,6 +169,26 @@ class EdgarUniverseSource:
         except json.JSONDecodeError as exc:  # pragma: no cover - network dependent
             raise EdgarError(f"EDGAR returned non-JSON for {url}") from exc
 
+    def fetch_bytes(self, url: str, cache_name: str | None = None) -> bytes:
+        """GET any EDGAR URL with this source's User-Agent and rate limit.
+
+        Other readers (catalyst detection included) must use this instead of
+        opening a second HTTP client, so the fair-access throttle stays in one
+        place. Failures raise :class:`EdgarError` and never become empty data.
+        """
+        return self._get(url, cache_name)
+
+    def fetch_json(self, url: str, cache_name: str | None = None) -> dict:
+        """GET a JSON document. A non-JSON body is an error, not an empty dict."""
+        raw = self.fetch_bytes(url, cache_name)
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise EdgarError(f"EDGAR returned non-JSON for {url}") from exc
+        if not isinstance(data, dict):
+            raise EdgarError(f"EDGAR JSON for {url} was not an object")
+        return data
+
     # -- public API ------------------------------------------------------
     def company_tickers(self, *, use_cache: bool = True) -> list[dict]:
         """Every ticker EDGAR currently maps to a CIK (currently listed names)."""

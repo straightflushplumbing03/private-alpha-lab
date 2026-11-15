@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:ndaq="http://www.nasdaqtrader.com/">
+  <channel>
+    <title>NASDAQTrader.com</title>
+    <link>https://www.nasdaqtrader.com/trader.aspx?id=TradeHalts</link>
+    <description>NASDAQ Trade Halts</description>
+    <pubDate>Mon, 15 Jan 2024 17:00:00 GMT</pubDate>
+    <item>
+      <title>ABCD</title>
+      <pubDate>Mon, 15 Jan 2024 05:00:00 GMT</pubDate>
+      <ndaq:HaltDate>01/15/2024</ndaq:HaltDate>
+      <ndaq:HaltTime>09:30:00.000</ndaq:HaltTime>
+      <ndaq:IssueSymbol>ABCD</ndaq:IssueSymbol>
+      <ndaq:IssueName>ABCD Therapeutics Inc</ndaq:IssueName>
+      <ndaq:Market>NASDAQ</ndaq:Market>
+      <ndaq:ReasonCode>T1</ndaq:ReasonCode>
+      <ndaq:ResumptionDate>01/15/2024</ndaq:ResumptionDate>
+      <ndaq:ResumptionQuoteTime>10:05:00.000</ndaq:ResumptionQuoteTime>
+      <ndaq:ResumptionTradeTime>10:15:00.000</ndaq:ResumptionTradeTime>
+      <description>structured fields above are authoritative</description>
+    </item>
+    <item>
+      <title>ZZZZ</title>
+      <ndaq:HaltDate>01/15/2024</ndaq:HaltDate>
+      <ndaq:HaltTime>09:45:00.000</ndaq:HaltTime>
+      <ndaq:IssueSymbol>ZZZZ</ndaq:IssueSymbol>
+      <ndaq:IssueName>Other Co</ndaq:IssueName>
+      <ndaq:Market>NASDAQ</ndaq:Market>
+      <ndaq:ReasonCode>T2</ndaq:ReasonCode>
+    </item>
+  </channel>
+</rss>
