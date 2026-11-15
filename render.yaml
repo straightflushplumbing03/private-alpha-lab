@@ -1,0 +1,15 @@
+# Render.com free web service configuration
+# https://render.com/docs/free
+
+services:
+  - type: web
+    name: private-alpha-lab
+    env: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn --bind 0.0.0.0:$PORT wsgi:app
+    envVars:
+      - key: PAL_DATA_DIR
+        value: /tmp/pal
+      - key: PYTHON_VERSION
+        value: 3.11.0
