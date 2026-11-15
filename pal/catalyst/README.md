@@ -121,6 +121,35 @@ no rule is ignored.
 
 Distinct accessions are never merged. Two filings are two events.
 
+## CatalystEvent conversion
+
+`get_catalyst_events` runs the detector and returns
+`pal.contracts.CatalystEvent` rows. The setup ranker accepts only that type.
+Pass `eight_k_only=True` to keep 8-K and 8-K/A filings. 8-K-only coverage is
+enough for an A+ check for now; other forms, headlines, and halts stay
+available when the flag is off.
+
+`source_published_at_utc` is the detector's event time. `first_seen_at_utc`
+is `checked_at` (the query clock when `checked_at` is omitted). It is not
+rewritten to an earlier acceptance time. `event_id` and `content_hash` are
+SHA-256 of the source identity and the stored evidence, so they do not change
+when the same filing is observed again.
+
+`verified` is true only for a confirmed SEC filing or exchange halt whose
+clock is `acceptance` or `exchange`. Speculation, unverified headlines,
+publish-time wires, date-only times, and naive clocks stay unverified.
+
+`promotional` is true when the title or evidence says the item is a paid or
+stock promotion. It is false for an SEC or exchange record, and for a company
+wire, when that wording is absent. Any other source is promotional, so an
+unknown publisher cannot count toward A+.
+
+`confidence` is 0.90 / 0.75 for a confirmed event with / without corroboration,
+0.45 / 0.30 for unverified, and 0.35 / 0.20 for speculation.
+
+An A+ setup still has to clear the ranker itself: verified, not promotional,
+and `usable_at(as_of)`.
+
 ## Limitations
 
 - EDGAR's recent submissions object holds about the latest 1,000 filings.
