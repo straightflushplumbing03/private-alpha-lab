@@ -73,6 +73,7 @@ class SymbolSnapshot:
     prior_close_date: str | None = None
 
     float_shares: float | None = None
+    float_source: str = ""
 
     bid: float | None = None
     ask: float | None = None
@@ -138,6 +139,7 @@ class SymbolSnapshot:
             "prior_close": self.prior_close,
             "prior_close_date": self.prior_close_date,
             "float_shares": self.float_shares,
+            "float_source": self.float_source,
             "bid": self.bid,
             "ask": self.ask,
             "spread_abs": self.spread_abs,

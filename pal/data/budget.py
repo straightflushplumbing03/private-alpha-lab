@@ -32,9 +32,12 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
-# Providers that cost money. Free sources (synthetic, csv, stooq) are absent.
+# Providers that cost money. Free sources are absent: synthetic, csv, stooq,
+# yfinance, and Alpaca's free IEX feed. The name "iex" here is the paid IEX
+# Cloud product, not Alpaca's free IEX feed. Finnhub's free news and profile
+# endpoints are a separate client and are not this paid OHLCV adapter.
 PAID_PROVIDERS = {
-    "alpha_vantage", "polygon", "finnhub", "alpaca", "databento", "massive",
+    "alpha_vantage", "polygon", "finnhub", "databento", "massive",
     "tiingo", "iex", "intrinio", "quandl", "nasdaq_data_link",
 }
 

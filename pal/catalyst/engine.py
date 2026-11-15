@@ -97,12 +97,21 @@ def build_default_sources(settings, *, user_agent: str | None = None,
     if cache is None:
         cache = settings.data_dir / "cache" / "edgar"
     edgar = EdgarUniverseSource(user_agent=ua, cache_dir=cache, min_interval=0.12)
-    return [
+    sources = [
         EdgarFilingSource(edgar=edgar),
         YFinanceNewsSource(),
         NasdaqHaltSource(user_agent=ua),
         NyseHaltSource(user_agent=ua),
     ]
+    from pal.data.alpaca_adapter import configured as alpaca_on
+    from pal.data.finnhub_free import configured as finnhub_on
+    if alpaca_on():
+        from pal.catalyst.alpaca_news import AlpacaNewsSource
+        sources.append(AlpacaNewsSource())
+    if finnhub_on():
+        from pal.catalyst.finnhub_source import FinnhubNewsSource
+        sources.append(FinnhubNewsSource())
+    return sources
 
 
 def normalize_tickers(tickers) -> list[str]:

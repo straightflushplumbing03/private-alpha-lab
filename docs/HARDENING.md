@@ -59,8 +59,9 @@ execution assumptions and timestamps.
 `pal/data/budget.py` refuses every paid provider call unless the operator has
 both enabled paid data **and** set a positive cap, and then stops the call at the
 cap. Defaults: paid disabled, monthly cap 0. Every paid call is recorded in
-`provider_usage`. Paid adapters (`polygon`, `alpha_vantage`, `finnhub`, `alpaca`,
+`provider_usage`. Paid bar adapters (`polygon`, `alpha_vantage`, `finnhub`,
 `databento`, `massive`) are not implemented and are refused at the registry.
+Alpaca's free IEX feed is a separate market-data client and is not in that list.
 
 ## Data hardening
 

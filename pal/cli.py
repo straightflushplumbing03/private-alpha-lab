@@ -582,7 +582,7 @@ def cmd_catalysts(args) -> int:
     if args.no_edgar:
         sources = [s for s in sources if s.name != "sec_edgar"]
     if args.no_news:
-        sources = [s for s in sources if s.name != "yfinance_news"]
+        sources = [s for s in sources if not str(s.name).endswith("_news")]
     if args.no_halts:
         sources = [s for s in sources if s.name not in {"nasdaq_halts", "nyse_halts"}]
     freshness = timedelta(hours=settings.catalyst_freshness_hours)
@@ -672,7 +672,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     f = sub.add_parser("fetch", help="fetch and store a dataset")
     f.add_argument("--adapter", required=True,
-                   choices=["synthetic", "stooq", "csv", "yfinance"])
+                   choices=["synthetic", "stooq", "csv", "yfinance", "alpaca"])
     f.add_argument("--symbol", required=True)
     f.add_argument("--interval", default="1d")
     f.add_argument("--start", default="2024-01-01")
