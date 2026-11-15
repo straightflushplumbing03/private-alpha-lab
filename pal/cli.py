@@ -142,6 +142,101 @@ def cmd_paper(args) -> int:
     return 0
 
 
+def cmd_ldms(args) -> int:
+    db = _db()
+    svc = ResearchService(db)
+    if args.run:
+        if not args.dataset:
+            print("--run requires --dataset", file=sys.stderr)
+            return 2
+        out = svc.ldms_run_campaign(
+            dataset_id=args.dataset, asset_class=args.asset_class,
+            families=args.family, include_ablations=args.ablations,
+            notes="ldms cli campaign")
+        if args.json:
+            print(json.dumps(out, indent=2))
+            return 0
+        print(f"LDMS campaign: {out.get('n_candidates', 0)} candidates on dataset "
+              f"{args.dataset} ({out.get('asset_class')})")
+        for r in out.get("results", []):
+            m = r.get("in_sample") or {}
+            oos = r.get("out_of_sample") or {}
+            print(f"  {r['strategy_key'][:52]:52s} status={r['status']:14s} "
+                  f"is_trades={m.get('trades', 0):3d} oos_trades={oos.get('trades', 0):3d} "
+                  f"robust={(r.get('robustness') or {}).get('verdict')}")
+        return 0
+    if args.journal:
+        if not args.dataset:
+            print("--journal requires --dataset", file=sys.stderr)
+            return 2
+        out = svc.ldms_journal_signals(dataset_id=args.dataset, families=args.family)
+        if args.json:
+            print(json.dumps(out, indent=2))
+            return 0
+        print(f"LDMS journal: recorded={out.get('recorded', 0)} "
+              f"taken={out.get('taken', 0)} skipped={out.get('skipped', 0)}")
+        for s in out.get("strategies", []):
+            print(f"  {s['strategy_key'][:52]:52s} recorded={s['recorded']:4d} "
+                  f"taken={s['taken']:4d} skipped={s['skipped']:4d}")
+        print("Skipped setups are kept on purpose: they show why the risk rules "
+              "rejected a setup.")
+        return 0
+    if args.glossary:
+        from pal.ldms.glossary import glossary
+        g = glossary()
+        if args.json:
+            print(json.dumps(g, indent=2))
+            return 0
+        print("Verified terms:")
+        for k, v in g["verified"].items():
+            print(f"  {k:18s} {v}")
+        print("\nUnverified abbreviations (meaning not invented):")
+        for k, v in g["unverified"].items():
+            print(f"  {k:18s} {v}")
+        return 0
+    if args.variants:
+        out = svc.ldms()["variants"]
+        if args.json:
+            print(json.dumps(out, indent=2))
+            return 0
+        print(f"LDMS variants: {out['count']}")
+        for fam, label in out["families"].items():
+            print(f"\n{label}")
+            for v in out["variants"]:
+                if v["family"] == fam:
+                    print(f"  {v['key']:52s} {'L' if v['direction'] > 0 else 'S'} "
+                          f"{v['entry_model']:12s} RR>={v['min_reward_risk']}")
+        return 0
+    if args.map or args.environment or args.score:
+        if not args.dataset:
+            print("--map/--environment/--score require --dataset", file=sys.stderr)
+            return 2
+        if args.map:
+            out = svc.ldms(dataset_id=args.dataset)["live_map"]
+        elif args.environment:
+            out = svc.ldms(dataset_id=args.dataset)["environment"]
+        else:
+            out = svc.ldms(dataset_id=args.dataset)["score"]
+        print(json.dumps(out, indent=2))
+        return 0
+    # default: status overview
+    out = svc.ldms(dataset_id=args.dataset)
+    if args.json:
+        print(json.dumps(out, indent=2))
+        return 0
+    print(f"LDMS status: {out['status']['mode']} (live_trading={out['status']['live_trading']})")
+    print(f"variants: {out['variants']['count']}")
+    print(f"experiments: {out['experiments']['total']} "
+          f"(OOS-positive: {out['experiments']['out_of_sample_positive']})")
+    print(f"paper runs: {out['paper']['count']}")
+    if out["environment"].get("available"):
+        print(f"environment: {out['environment']['environment']} -> "
+              f"{out['environment']['decision']}")
+    if out["score"].get("available"):
+        print(f"latest setup score: {out['score']['total']} ({out['score']['classification']})")
+    return 0
+
+
 def cmd_scan(args) -> int:
     """Rank stored equities. Research only: this command does not place orders."""
     from pathlib import Path
@@ -581,6 +676,24 @@ def build_parser() -> argparse.ArgumentParser:
     pt.add_argument("--dataset", type=int, required=True)
     pt.add_argument("--strategy", required=True)
     pt.set_defaults(func=cmd_paper)
+
+    ld = sub.add_parser("ldms", help="LDMS strategy family: status, map, score, campaign")
+    ld.add_argument("--dataset", type=int, help="dataset for the live map and score")
+    ld.add_argument("--variants", action="store_true", help="list LDMS variants")
+    ld.add_argument("--glossary", action="store_true", help="show the LDMS glossary")
+    ld.add_argument("--map", action="store_true", help="show liquidity/FVG/OB map for a dataset")
+    ld.add_argument("--environment", action="store_true", help="classify the market environment")
+    ld.add_argument("--score", action="store_true", help="score the latest setup")
+    ld.add_argument("--run", action="store_true", help="run an LDMS campaign on a dataset")
+    ld.add_argument("--journal", action="store_true",
+                    help="record every LDMS setup (taken and skipped) for a dataset")
+    ld.add_argument("--family", action="append",
+                    help="family to run (repeatable); default all three")
+    ld.add_argument("--asset-class", help="override the dataset asset class")
+    ld.add_argument("--ablations", action="store_true",
+                    help="include the single-factor ablation variants")
+    ld.add_argument("--json", action="store_true", help="print JSON")
+    ld.set_defaults(func=cmd_ldms)
 
     fw = sub.add_parser("forward", help="run a forward paper observation")
     fw.add_argument("--dataset", type=int, required=True)

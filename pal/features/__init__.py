@@ -302,7 +302,44 @@ def liquidity_sweep(f):
     return (swept_high | swept_low).astype(int)
 
 
-ALL_FEATURES = list(_REGISTRY.keys())
+class _LiveFeatureList:
+    """A read-only live view of the registered feature names.
+
+    Other packages (for example LDMS) register features after this module is
+    imported. A plain list would freeze the set at import time and silently omit
+    them; this view re-reads the registry on every access so ``ALL_FEATURES``
+    always matches ``registry()``.
+    """
+
+    def _names(self) -> list[str]:
+        return list(_REGISTRY.keys())
+
+    def __iter__(self):
+        return iter(self._names())
+
+    def __len__(self) -> int:
+        return len(_REGISTRY)
+
+    def __getitem__(self, item):
+        return self._names()[item]
+
+    def __contains__(self, value) -> bool:
+        return value in _REGISTRY
+
+    def __eq__(self, other) -> bool:
+        if isinstance(other, _LiveFeatureList):
+            return self._names() == other._names()
+        return self._names() == other
+
+    def __repr__(self) -> str:
+        return repr(self._names())
+
+
+def __getattr__(name: str):
+    if name == "ALL_FEATURES":
+        return _LiveFeatureList()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 FEATURE_GROUPS = {
     "momentum": ["returns_1", "momentum_5", "momentum_20", "rsi_14"],

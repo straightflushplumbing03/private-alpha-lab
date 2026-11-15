@@ -293,3 +293,88 @@ class ResearchService:
             "validated": [r.to_dict() for r in validated(ranked)[:limit]],
         }
 
+    # -- LDMS ------------------------------------------------------------
+    def ldms(self, *, dataset_id: int | None = None) -> dict:
+        from pal.ldms.service import LDMSResearch
+        return LDMSResearch(self.db).dashboard(dataset_id=dataset_id)
+
+    def ldms_glossary(self) -> dict:
+        from pal.ldms.glossary import glossary
+        return glossary()
+
+    def ldms_journal_signals(self, *, dataset_id: int,
+                             families: list[str] | None = None) -> dict:
+        """Record every LDMS setup (taken and skipped) for a dataset."""
+        from pal.ldms.service import LDMSResearch
+        return LDMSResearch(self.db).journal_signals(dataset_id=dataset_id,
+                                                     families=families)
+
+    def ldms_journal_list(self, *, limit: int = 100,
+                          strategy_key: str | None = None) -> dict:
+        from pal.ldms.journal import list_signals, summary
+        return {"signals": list_signals(self.db, limit=limit,
+                                        strategy_key=strategy_key),
+                "summary": summary(self.db)}
+
+    def ldms_paper_trade(self, *, dataset_id: int, strategy_key: str,
+                         starting_equity: float = 100_000.0) -> dict:
+        """Paper-trade one LDMS variant through the simulated execution engine.
+
+        Simulation only. No brokerage connection, no live order routing.
+        """
+        from pal.ldms.strategies import ldms_library
+        from pal.paper.simulator import PaperExecution, PaperTrader
+
+        frame = self.data.load_frame(dataset_id)
+        if frame is None or frame.empty:
+            return {"error": f"dataset {dataset_id} not found or empty"}
+        ds = self.data.get_dataset(dataset_id)
+        cls = (ds.get("asset_class") if ds else "equity") or "equity"
+        spec = ldms_library(asset_class=cls).get(strategy_key)
+        if spec is None:
+            return {"error": f"unknown LDMS strategy_key: {strategy_key}"}
+        mult = point_value(ds["symbol"]) if cls == "futures" else 1.0
+        execution = PaperExecution.from_cost(cost_for(cls),
+                                             starting_equity=starting_equity,
+                                             multiplier=mult)
+        result = PaperTrader(self.db).run(
+            spec=spec, frame=frame, symbol=(ds.get("symbol") if ds else "") or "",
+            cost=cost_for(cls), execution=execution, dataset_id=dataset_id,
+            multiplier=mult)
+        return {"live_trading": False, "simulated": True,
+                "strategy_key": strategy_key, **result.to_dict()}
+
+    def ldms_run_campaign(self, *, dataset_id: int, asset_class: str | None = None,
+                          families: list[str] | None = None,
+                          include_ablations: bool = False,
+                          notes: str = "") -> dict:
+        """Run the LDMS variants through the existing discovery engine.
+
+        Reuses ``DiscoveryEngine.run_campaign`` unchanged, so LDMS experiments
+        get the same chronological split, walk-forward folds, deflated Sharpe,
+        robustness battery and immutable persistence as every other strategy.
+        """
+        from pal.ldms.strategies import ablation_variants, ldms_library
+
+        frame = self.data.load_frame(dataset_id)
+        if frame is None or frame.empty:
+            return {"error": f"dataset {dataset_id} not found or empty"}
+        ds = self.data.get_dataset(dataset_id)
+        cls = asset_class or (ds.get("asset_class") if ds else "equity") or "equity"
+        fams = families or ["ldms_sweep_reversal", "ldms_continuation",
+                            "ldms_compression_expansion"]
+        pool = ldms_library(asset_class=cls)
+        candidates = [s for s in pool.values() if s.family in fams]
+        if include_ablations:
+            candidates += [s for s in ablation_variants(asset_class=cls)
+                           if s.family in fams]
+        out = self.discovery.run_campaign(
+            frame=frame, dataset_id=dataset_id, cost=cost_for(cls),
+            symbol=(ds.get("symbol") if ds else "") or "", asset_class=cls,
+            candidates=candidates, notes=notes or "ldms campaign",
+            data_provider=(ds.get("source") if ds else None),
+        )
+        out["families"] = fams
+        out["asset_class"] = cls
+        return out
+

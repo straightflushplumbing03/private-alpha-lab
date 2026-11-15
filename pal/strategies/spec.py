@@ -66,14 +66,28 @@ class StrategySpec:
     hypothesis: str = ""
     family: str = "unclassified"
     asset_class: str = "equity"
+    # Optional structural risk levels. When set, the named feature holds a
+    # *price* at the entry-signal bar and overrides the percentage stop/target.
+    # Used by strategies whose stop belongs beyond a sweep extreme or an Order
+    # Block rather than at a fixed percentage. Defaults keep every existing
+    # strategy byte-identical (see ``config``).
+    stop_feature: str | None = None
+    target_feature: str | None = None
+    # Reject a trade when the planned reward/risk is below this ratio. Only
+    # applies when both a stop and a target are resolvable. None disables it.
+    min_reward_risk: float | None = None
 
     @property
     def required_features(self) -> list[str]:
         names = {c.feature for c in self.entry} | {c.feature for c in self.exit}
+        if self.stop_feature:
+            names.add(self.stop_feature)
+        if self.target_feature:
+            names.add(self.target_feature)
         return sorted(names)
 
     def config(self) -> dict:
-        return {
+        cfg = {
             "key": self.key,
             "direction": self.direction,
             "entry": [c.to_dict() for c in self.entry],
@@ -84,6 +98,14 @@ class StrategySpec:
             "family": self.family,
             "asset_class": self.asset_class,
         }
+        # Only present when set, so existing strategies keep their config hash.
+        if self.stop_feature:
+            cfg["stop_feature"] = self.stop_feature
+        if self.target_feature:
+            cfg["target_feature"] = self.target_feature
+        if self.min_reward_risk is not None:
+            cfg["min_reward_risk"] = self.min_reward_risk
+        return cfg
 
 
     def config_hash(self) -> str:
@@ -104,6 +126,9 @@ class StrategySpec:
             hypothesis=hypothesis,
             family=cfg.get("family", "unclassified"),
             asset_class=cfg.get("asset_class", "equity"),
+            stop_feature=cfg.get("stop_feature"),
+            target_feature=cfg.get("target_feature"),
+            min_reward_risk=cfg.get("min_reward_risk"),
         )
 
 
