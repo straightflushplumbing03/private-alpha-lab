@@ -142,6 +142,41 @@ def cmd_paper(args) -> int:
     return 0
 
 
+def cmd_scan(args) -> int:
+    """Rank stored equities. Research only: this command does not place orders."""
+    from pathlib import Path
+
+    from pal.scanner import ScannerConfig
+
+    db = _db()
+    svc = ResearchService(db)
+    config = ScannerConfig.from_env()
+    if args.config:
+        config = config.overridden(
+            json.loads(Path(args.config).read_text(encoding="utf-8"))
+        )
+    symbols = None
+    if args.symbols:
+        symbols = [part.strip() for part in args.symbols.split(",") if part.strip()]
+    out = svc.scan_market(
+        config=config,
+        symbols=symbols,
+        dataset_ids=args.dataset,
+        as_of=args.as_of,
+        universe_as_of=args.universe_as_of,
+    )
+    if args.json:
+        print(json.dumps(out, indent=2))
+        return 0
+    print(out["universe_note"])
+    print(f"scanned {out['n_symbols']} symbols; eligible {out['n_eligible']}")
+    for row in out["results"][: args.top]:
+        flag = "eligible" if row["eligible"] else "excluded"
+        blockers = ",".join(row["blockers"]) or "-"
+        print(f"{row['rank']:3d}  {row['score']:8.2f}  {row['symbol']:<8}  {flag:<10}  {blockers}")
+    return 0
+
+
 def cmd_rank(args) -> int:
     db = _db()
     svc = ResearchService(db)
@@ -523,6 +558,22 @@ def build_parser() -> argparse.ArgumentParser:
     r = sub.add_parser("rank", help="rank stored experiments")
     r.add_argument("--limit", type=int, default=25)
     r.set_defaults(func=cmd_rank)
+
+    sc = sub.add_parser(
+        "scan",
+        help="rank US equities with the research scanner (does not place orders)",
+    )
+    sc.add_argument("--symbols", help="comma-separated symbols to scan")
+    sc.add_argument("--dataset", action="append", type=int,
+                    help="dataset id to include (repeatable)")
+    sc.add_argument("--as-of", dest="as_of",
+                    help="UTC timestamp; bars after this are ignored")
+    sc.add_argument("--universe-as-of", dest="universe_as_of",
+                    help="restrict to point-in-time universe members on this date")
+    sc.add_argument("--config", help="JSON file of scanner config overrides")
+    sc.add_argument("--json", action="store_true", help="print the full result as JSON")
+    sc.add_argument("--top", type=int, default=50, help="rows to print in the text report")
+    sc.set_defaults(func=cmd_scan)
 
     b = sub.add_parser("backup", help="back up the database")
     b.add_argument("--keep", type=int, default=10)

@@ -93,6 +93,30 @@ class ResearchService:
     def universe_note(self) -> str:
         return self.universe.coverage_note()
 
+    def scan_market(self, *, config=None, frames=None, dataset_ids=None,
+                    symbols=None, as_of=None, universe_as_of=None) -> dict:
+        """Rank symbols with the research scanner.
+
+        Reads stored bars (or caller-supplied frames). Does not fetch and
+        does not place orders.
+        """
+        from pal.scanner import ScannerConfig, ScannerEngine
+
+        if isinstance(config, dict):
+            cfg = ScannerConfig.from_env().overridden(config)
+        elif config is None:
+            cfg = ScannerConfig.from_env()
+        else:
+            cfg = config
+        engine = ScannerEngine(cfg, data=self.data, universe=self.universe)
+        return engine.scan(
+            frames=frames,
+            dataset_ids=dataset_ids,
+            symbols=symbols,
+            as_of=as_of,
+            universe_as_of=universe_as_of,
+        ).to_dict()
+
     # -- strategies ------------------------------------------------------
     def strategies(self) -> list[dict]:
         out = []
