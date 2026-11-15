@@ -73,8 +73,11 @@ pretend otherwise:
 - **Point-in-time float.** `yfinance` provides float, but only the *current*
   value; the adapter warns that it is not point-in-time. The `float_proxy`
   feature returns null unless a `float` column exists.
-- **Point-in-time news/catalysts.** `yfinance` exposes recent headlines, but
-  there is no historical, timestamped catalyst feed here.
+- **Historical news archives.** `pal/catalyst` detects catalysts from SEC
+  filings at the EDGAR acceptance timestamp, from recent `yfinance` headlines,
+  and from the current Nasdaq and NYSE halt lists. It does not provide a
+  historical headline archive, and headline times are publish times unless a
+  filing corroborates them. See `pal/catalyst/README.md`.
 - **Long intraday history.** Yahoo caps 1m bars at ~7 days and 5m bars at ~60
   days. Years of 1-minute data need a licensed provider.
 

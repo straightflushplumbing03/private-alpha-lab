@@ -20,7 +20,7 @@ code and the budget is $0. Any paid option below needs explicit owner approval.
 | 3 | Float < 25M | **Point-in-time** shares outstanding | Current float only (smeared) | **PIT float unavailable free** | FMP / Polygon fundamentals |
 | 4 | Premarket volume ≥ 1M | Extended-hours intraday bars | yfinance premarket flag (short window) | Short intraday window | Polygon, Databento |
 | 5 | VWAP, opening range | Intraday bars from 09:30 ET | yfinance 1m/5m (capped) | Cap; no true tick/VWAP | Polygon, Databento |
-| 6 | News / catalysts | Timestamped headlines + first-seen time | **None** | **Absent entirely** | Benzinga / Polygon news (paid) |
+| 6 | News / catalysts | Timestamped headlines + first-seen time | EDGAR filings via `pal.catalyst`; recent yfinance headlines; current halt lists | **No historical headline archive** | Benzinga / Polygon news (paid) |
 | 7 | Corporate actions (audited) | Splits/dividends with effective dates | yfinance (unverified) | Not audited | Polygon, EODHD |
 | 8 | Futures MNQ/MES/NQ/ES | Per-contract OHLCV with expiries | Continuous front-month only | **Per-contract unavailable free** | Databento (CME), CME DataMine |
 | 9 | Futures roll calendar | Licensed CME roll/expiry dates | Approximate (3rd-Friday rule) | Approximation | CME reference data |
@@ -53,7 +53,7 @@ code and the budget is $0. Any paid option below needs explicit owner approval.
 | Point-in-time float | Only the current value is available; recorded as non-PIT |
 | One-minute history > ~30 days | A 59-day 1m request → `satisfiable_free: false`, earliest date returned |
 | Audited corporate actions | Unverified from free sources |
-| Timestamped news / catalysts | No free redistributable feed wired in |
+| Timestamped news / catalysts | Filings via `pal.catalyst`; no historical headline archive |
 
 Failed ingests are recorded in the ingestion manifest, not silently dropped:
 `pal ingest-history` shows `by_status: {failed: 3, success: 1}` after the probes

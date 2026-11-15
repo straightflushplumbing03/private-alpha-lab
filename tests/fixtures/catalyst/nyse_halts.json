@@ -1,0 +1,28 @@
+{
+  "totalCount": 2,
+  "results": {
+    "lastUpdatedTime": "2024-01-15 12:00:00",
+    "tradeHalts": [
+      {
+        "formatedHaltDate": "2024-01-15",
+        "formatedHaltTime": "09:30:00",
+        "symbol": "ABCD",
+        "issuerName": "ABCD Therapeutics, Inc.",
+        "sourceExchange": "NYSE American",
+        "reason": "News Pending",
+        "formatedResumptionDate": "2024-01-15",
+        "formatedResumptionTime": "10:15:00"
+      },
+      {
+        "formatedHaltDate": "2024-01-15",
+        "formatedHaltTime": "11:00:00",
+        "symbol": "OTHER",
+        "issuerName": "Other Inc.",
+        "sourceExchange": "NYSE",
+        "reason": "Regulatory Concern",
+        "formatedResumptionDate": null,
+        "formatedResumptionTime": null
+      }
+    ]
+  }
+}

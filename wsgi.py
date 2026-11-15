@@ -1,15 +1,19 @@
-"""WSGI entry point for production (Render, etc.)."""
-import os
+"""WSGI entry point for production (Render, etc.).
+
+Gunicorn is started with ``--bind 0.0.0.0:$PORT`` and owns the listen socket.
+``Settings`` is a frozen dataclass, so host and port are not assigned here;
+those fields are only read by the development server in ``pal.cli``.
+"""
 from pal.api.app import create_app
-from pal.db import Database
 from pal.config import Settings
+from pal.db import Database
+
 
 def application():
     settings = Settings()
-    # Force host/port for production
-    settings.host = "0.0.0.0"
-    settings.port = int(os.environ.get("PORT", 12000))
-    db = Database(settings.db_path)
+    db = Database(settings.resolved_db_path)
+    db.initialize()
     return create_app(db, settings)
+
 
 app = application()

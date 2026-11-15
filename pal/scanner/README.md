@@ -133,7 +133,8 @@ alias). Unknown keys raise.
 * Quotes. Without `bid`/`ask` or `spread`, the spread check is skipped.
 * Premarket volume, when the bars are regular-session only and carry no
   column. That required check then fails closed, with the reason on the row.
-* News or catalysts. Nothing in the platform supplies them.
+* Catalysts as a scan filter. `pal.catalyst` detects filings, recent headlines,
+  and halts on its own; this scanner does not call it.
 * A full intraday history. The opening range needs bars at least as fine as
   the window.
 

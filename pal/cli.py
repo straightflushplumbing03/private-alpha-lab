@@ -433,6 +433,49 @@ def cmd_intraday_plan(args) -> int:
     return 0
 
 
+def cmd_catalysts(args) -> int:
+    """Print catalysts for one or more tickers. Source errors are in the JSON."""
+    from datetime import timedelta
+
+    from pal.catalyst.engine import build_default_sources
+
+    tickers = list(args.tickers or [])
+    if args.ticker_csv:
+        tickers.append(args.ticker_csv)
+    if not tickers:
+        print("error: pass --ticker or --tickers", file=sys.stderr)
+        return 2
+    if args.no_edgar and args.no_news and args.no_halts:
+        print("error: every source was disabled", file=sys.stderr)
+        return 2
+    settings = load_settings()
+    assert_research_only()
+    sources = build_default_sources(settings)
+    if args.no_edgar:
+        sources = [s for s in sources if s.name != "sec_edgar"]
+    if args.no_news:
+        sources = [s for s in sources if s.name != "yfinance_news"]
+    if args.no_halts:
+        sources = [s for s in sources if s.name not in {"nasdaq_halts", "nyse_halts"}]
+    freshness = timedelta(hours=settings.catalyst_freshness_hours)
+    if args.freshness_hours is not None:
+        freshness = timedelta(hours=args.freshness_hours)
+    db = _db()
+    # The service is the shared entry point. Sources are built here so the
+    # disable flags stay a CLI concern and still go through ResearchService.
+    try:
+        out = ResearchService(db).catalysts_for(
+            tickers, start=args.start, end=args.end, sources=sources,
+            freshness_hours=(freshness.total_seconds() / 3600))
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(out, indent=2))
+    if out["errors"] and not out["catalysts"]:
+        return 1
+    return 0
+
+
 def cmd_verify(args) -> int:
     """Report platform readiness without claiming anything untested."""
     db = _db()
@@ -660,6 +703,23 @@ def build_parser() -> argparse.ArgumentParser:
     ip.add_argument("--premarket", action="store_true",
                     help="include extended-hours session windows")
     ip.set_defaults(func=cmd_intraday_plan)
+
+    cat = sub.add_parser(
+        "catalysts",
+        help="detect offerings, dilution, halts and other catalysts for a ticker")
+    cat.add_argument("--ticker", action="append", dest="tickers", default=[],
+                     help="ticker (repeatable)")
+    cat.add_argument("--tickers", dest="ticker_csv", default="",
+                     help="comma-separated tickers")
+    cat.add_argument("--start", default=None, help="window start (YYYY-MM-DD or ISO)")
+    cat.add_argument("--end", default=None, help="window end, inclusive when a date")
+    cat.add_argument("--freshness-hours", dest="freshness_hours", type=float, default=None,
+                     help="events older than this are flagged stale (default 72)")
+    cat.add_argument("--no-edgar", action="store_true", help="skip SEC filings")
+    cat.add_argument("--no-news", action="store_true", help="skip yfinance headlines")
+    cat.add_argument("--no-halts", action="store_true",
+                     help="skip Nasdaq and NYSE halt feeds")
+    cat.set_defaults(func=cmd_catalysts)
     return p
 
 

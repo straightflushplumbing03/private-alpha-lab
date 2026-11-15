@@ -67,6 +67,32 @@ class ResearchService:
         return {"recent": self.manifest.recent(limit=limit),
                 "summary": self.manifest.summary()}
 
+    def catalysts_for(self, tickers, *, start: str | None = None,
+                      end: str | None = None,
+                      freshness_hours: float | None = None,
+                      lookback_days: int | None = None,
+                      sources=None, now=None) -> dict:
+        """Catalysts for one or more tickers. ``sources`` is injectable for tests."""
+        from datetime import timedelta
+
+        from pal.catalyst.engine import build_default_sources, get_catalysts
+        from pal.config import load_settings
+
+        settings = load_settings()
+        if sources is None:
+            sources = build_default_sources(settings)
+        if freshness_hours is None:
+            freshness = timedelta(hours=settings.catalyst_freshness_hours)
+        else:
+            freshness = timedelta(hours=float(freshness_hours))
+        lookback = (settings.catalyst_lookback_days if lookback_days is None
+                    else int(lookback_days))
+        result = get_catalysts(
+            tickers, start=start, end=end, sources=sources, now=now,
+            freshness=freshness, lookback_days=lookback,
+            user_agent=settings.sec_user_agent or None)
+        return result.to_dict()
+
     def plan_intraday(self, *, symbol: str, asset_class: str, interval: str,
                       start: str, end: str,
                       extended_hours: bool = False) -> dict:

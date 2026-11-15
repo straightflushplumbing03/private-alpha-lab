@@ -17,6 +17,8 @@ pal/
                        identity: security_master (CIK), ingest (manifest),
                        coverage (capability report), intraday (session plan),
                        edgar_universe, continuous (roll-aware futures)
+  catalyst/            filing, headline, and halt catalyst detection
+                       (reuses the EDGAR client; sources are injectable)
   features/            feature library (registered, testable)
 
   strategies/          strategy spec, built-in library, versioned registry

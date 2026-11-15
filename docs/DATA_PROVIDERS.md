@@ -28,7 +28,8 @@ Conclusion from the live probes: the free, no-key sources are usable for
 *currently listed* equities and *continuous* index futures, daily and short
 intraday. They are **not** usable, at any price of zero, for delisted equity
 prices, individual futures contracts, point-in-time float, long intraday
-history, or timestamped news. Those gaps are structural, not configuration.
+history, or a historical news archive. EDGAR filing timestamps are available
+through `pal.catalyst`; that is filing activity, not a news archive.
 
 ## Free sources
 
@@ -73,7 +74,9 @@ The same list is emitted by `python -m pal.cli coverage`:
    `python -m pal.cli intraday-plan`, which returns the earliest free date.
 5. **Audited corporate-action adjustments** — unverified. Yahoo's adjustment
    method is undocumented; recorded as "not verified".
-6. **Historical news / catalyst timestamps** — unavailable. Not used as signals.
+6. **Historical news / catalyst timestamps** — partial. `pal.catalyst` uses
+   EDGAR acceptance timestamps, recent yfinance headlines, and the current
+   Nasdaq/NYSE halt lists. It is not a historical news archive.
 
 ## How the platform records these limits
 

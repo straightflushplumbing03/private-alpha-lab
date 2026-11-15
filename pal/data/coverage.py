@@ -81,10 +81,16 @@ FREE_SOURCE_GAPS = [
     },
     {
         "capability": "Historical news / catalyst timestamps",
-        "status": "unavailable from free sources",
-        "detail": ("No free, timestamped, redistributable news feed is wired in. "
-                   "Catalysts are therefore not used as historical signals."),
-        "closest_free": "EDGAR 8-K filing timestamps (sparse, filing not news)",
+        "status": "partial",
+        "detail": ("pal.catalyst reads SEC EDGAR filings at acceptance time "
+                   "(8-K items, registration statements, 424B, EFFECT, S-8, Form 25) "
+                   "and can attach recent yfinance headlines plus the current "
+                   "Nasdaq and NYSE halt lists. That is not a historical news "
+                   "archive: EDGAR submissions are the recent window plus older "
+                   "shards, phrase rules miss paraphrases, yfinance headlines are "
+                   "recent and unofficial, and the halt feeds are current lists. "
+                   "A paid headline archive is still required for historical news."),
+        "closest_free": "pal.catalyst (EDGAR acceptance times; recent headlines; current halts)",
         "paid_options": ["Benzinga", "RavenPack", "Polygon.io news"],
     },
 ]

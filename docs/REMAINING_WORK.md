@@ -63,13 +63,13 @@ missing data or credentials.
 
 ## 5. Historical catalysts and news
 
-- **[NI]** **Absent entirely.** No news/headline/catalyst module, table, feature,
-  or CLI command. `grep -rni 'headline' pal/` → zero matches. Only a documented
-  gap entry exists in `coverage.py`.
-- **[NI]** Even the "closest free" path (EDGAR 8-K filing timestamps) is not
-  implemented.
-- Evidence: `tests/test_data_foundation.py::test_free_source_gaps_are_well_formed`
-  asserts only that the *gap list* is well-formed.
+- **[PI]** `pal/catalyst` detects filings (EDGAR acceptance time), recent
+  yfinance headlines, and current Nasdaq/NYSE halts. See `pal/catalyst/README.md`.
+  Tests: `tests/test_catalyst.py` (offline; the live probe is skipped unless
+  `PAL_CATALYST_LIVE=1`).
+- **[BL]** Still no historical headline archive. yfinance is recent and
+  unofficial. Halt feeds are current lists, not a history. Phrase rules miss
+  paraphrases. A paid news archive is still required for historical headlines.
 
 ## 6. Futures contract roll handling
 
