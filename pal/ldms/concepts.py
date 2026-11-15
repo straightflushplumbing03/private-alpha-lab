@@ -22,9 +22,20 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-# US regular-session window in UTC minutes-since-midnight (13:30-20:00).
-SESSION_OPEN_MIN = 13 * 60 + 30
-SESSION_CLOSE_MIN = 20 * 60
+from pal.data.sessions import (
+    PREMARKET_OPEN,
+    REGULAR_CLOSE,
+    REGULAR_OPEN,
+    is_cash_session_mask,
+    minute_et,
+    rth_close_minutes,
+    session_id,
+)
+
+# Cash session in America/New_York minutes. Early closes are shorter than
+# SESSION_CLOSE_MIN; liquidity_levels uses the per-bar close.
+SESSION_OPEN_MIN = REGULAR_OPEN
+SESSION_CLOSE_MIN = REGULAR_CLOSE
 
 
 def _ts(frame: pd.DataFrame) -> pd.Series:
@@ -84,8 +95,8 @@ def memo(fn):
 
 
 def _minute_of_day(frame: pd.DataFrame) -> np.ndarray:
-    t = _ts(frame)
-    return (t.dt.hour * 60 + t.dt.minute).to_numpy()
+    """Minutes since midnight America/New_York, not UTC."""
+    return minute_et(_ts(frame)).to_numpy()
 
 
 @memo
@@ -194,53 +205,54 @@ def liquidity_levels(frame: pd.DataFrame, *, left: int = 2, right: int = 2,
     never use a level before it existed.
     """
     ts = _ts(frame)
-    day = ts.dt.strftime("%Y-%m-%d")
-    week = ts.dt.strftime("%Y-%W")
+    # Session date, not the UTC calendar date. A CME session that crosses
+    # midnight stays one session, and the previous session's high is the
+    # prior completed session (shift once), known at the first bar of the next.
+    session = session_id(ts)
+    week = pd.to_datetime(session).dt.strftime("%G-%V")
     mod = _minute_of_day(frame)
+    close_min = rth_close_minutes(ts).to_numpy()
     high = frame["high"].to_numpy(dtype=float)
     low = frame["low"].to_numpy(dtype=float)
     n = len(frame)
     levels: list[dict] = []
 
-    # Previous day / week high & low: known at the start of the next period.
-    day_arr = day.to_numpy()
+    session_arr = session.to_numpy()
     week_arr = week.to_numpy()
-    prev_day_high = pd.Series(high).groupby(day_arr).max().shift(1)
-    prev_day_low = pd.Series(low).groupby(day_arr).min().shift(1)
-    prev_week_high = pd.Series(high).groupby(week_arr).max().shift(1)
-    prev_week_low = pd.Series(low).groupby(week_arr).min().shift(1)
-    first_of_day = ~day.duplicated().to_numpy()
-    first_of_week = ~week.duplicated().to_numpy()
+    prev_day_high = pd.Series(high).groupby(session_arr, sort=True).max().shift(1)
+    prev_day_low = pd.Series(low).groupby(session_arr, sort=True).min().shift(1)
+    prev_week_high = pd.Series(high).groupby(week_arr, sort=True).max().shift(1)
+    prev_week_low = pd.Series(low).groupby(week_arr, sort=True).min().shift(1)
+    first_of_day = ~pd.Series(session_arr).duplicated().to_numpy()
+    first_of_week = ~pd.Series(week_arr).duplicated().to_numpy()
     for i in range(n):
         if first_of_day[i]:
-            d = day_arr[i]
-            prev_days = list(prev_day_high.index)
-            pos = prev_days.index(d) if d in prev_days else -1
-            if pos > 0:
-                pdh, pdl = prev_day_high.iloc[pos - 1], prev_day_low.iloc[pos - 1]
-                if np.isfinite(pdh):
-                    levels.append({"source": "prev_day_high", "price": float(pdh),
-                                   "known_at_index": i, "ts": str(ts.iloc[i])})
-                    levels.append({"source": "prev_day_low", "price": float(pdl),
-                                   "known_at_index": i, "ts": str(ts.iloc[i])})
+            key = session_arr[i]
+            if key in prev_day_high.index and np.isfinite(prev_day_high.loc[key]):
+                levels.append({"source": "prev_day_high", "price": float(prev_day_high.loc[key]),
+                               "known_at_index": i, "ts": str(ts.iloc[i])})
+                levels.append({"source": "prev_day_low", "price": float(prev_day_low.loc[key]),
+                               "known_at_index": i, "ts": str(ts.iloc[i])})
         if first_of_week[i]:
             w = week_arr[i]
-            weeks = list(prev_week_high.index)
-            pos = weeks.index(w) if w in weeks else -1
-            if pos > 0:
-                pwh, pwl = prev_week_high.iloc[pos - 1], prev_week_low.iloc[pos - 1]
-                if np.isfinite(pwh):
-                    levels.append({"source": "prev_week_high", "price": float(pwh),
-                                   "known_at_index": i, "ts": str(ts.iloc[i])})
-                    levels.append({"source": "prev_week_low", "price": float(pwl),
-                                   "known_at_index": i, "ts": str(ts.iloc[i])})
+            if w in prev_week_high.index and np.isfinite(prev_week_high.loc[w]):
+                levels.append({"source": "prev_week_high", "price": float(prev_week_high.loc[w]),
+                               "known_at_index": i, "ts": str(ts.iloc[i])})
+                levels.append({"source": "prev_week_low", "price": float(prev_week_low.loc[w]),
+                               "known_at_index": i, "ts": str(ts.iloc[i])})
 
-    # Premarket / regular-session: session-scoped, only where the bars exist.
-    in_pre = mod < SESSION_OPEN_MIN
-    in_reg = (mod >= SESSION_OPEN_MIN) & (mod <= SESSION_CLOSE_MIN)
+    # Premarket is 04:00–09:30 New York on a cash session day, not "anything
+    # before 13:30 UTC".
+    cash = is_cash_session_mask(ts).to_numpy()
+    in_pre = cash & (mod >= PREMARKET_OPEN) & (mod < REGULAR_OPEN)
+    in_reg = cash & (mod >= REGULAR_OPEN) & (mod <= close_min)
     if include_premarket and in_pre.any():
-        pre_high = pd.Series(np.where(in_pre, high, np.nan)).groupby(day_arr).cummax()
-        pre_low = pd.Series(np.where(in_pre, low, np.nan)).groupby(day_arr).cummin()
+        pre = pd.Series(np.where(in_pre, high, np.nan))
+        pre_lo = pd.Series(np.where(in_pre, low, np.nan))
+        # expanding ignores the NaNs outside the premarket window. cummax would
+        # drop the level at the first regular-session bar.
+        pre_high = pre.groupby(session_arr).transform(lambda s: s.expanding().max())
+        pre_low = pre_lo.groupby(session_arr).transform(lambda s: s.expanding().min())
         for i in range(n):
             if in_reg[i] and np.isfinite(pre_high.iloc[i]):
                 levels.append({"source": "premarket_high", "price": float(pre_high.iloc[i]),

@@ -71,6 +71,7 @@ class PaperRunResult:
     realized_pnl: float = 0.0
     closed_trades: int = 0
     starting_equity: float = 100_000.0
+    warnings: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -80,6 +81,7 @@ class PaperRunResult:
             "realized_pnl": self.realized_pnl,
             "closed_trades": self.closed_trades,
             "starting_equity": self.starting_equity,
+            "warnings": list(self.warnings),
         }
 
 
@@ -231,14 +233,22 @@ class PaperTrader:
             })
 
         run_id = f"paper_{uuid.uuid4().hex[:16]}"
-        self._persist(run_id, spec, dataset_id, execution, equity_curve, orders)
+        from pal.data.float_pit import float_backtest_warning
+        warning = float_backtest_warning(frame, spec.required_features)
+        self._persist(run_id, spec, dataset_id, execution, equity_curve, orders,
+                      float_warning=warning)
         return PaperRunResult(run_id=run_id, orders=orders, equity_curve=equity_curve,
                               realized_pnl=round(realized, 6), closed_trades=closed,
-                              starting_equity=execution.starting_equity)
+                              starting_equity=execution.starting_equity,
+                              warnings=[warning] if warning else [])
 
-    def _persist(self, run_id, spec, dataset_id, execution, equity_curve, orders) -> None:
+    def _persist(self, run_id, spec, dataset_id, execution, equity_curve, orders,
+                 float_warning: str | None = None) -> None:
         payload = execution.to_dict()
         payload["mode"] = "historical_replay"
+        if float_warning:
+            payload["float_warning"] = float_warning
+            payload["float_point_in_time"] = False
         with self.db.connect() as conn:
             cur = conn.execute(
                 """INSERT INTO paper_runs
