@@ -23,7 +23,9 @@ from pal.ldms.risk import (
     position_size,
     record_result,
 )
-from pal.ldms.scoring import A_PLUS, DEFAULT_WEIGHTS, score_setup, unweighted_rule_set
+from pal.ldms.scoring import (
+    A_CLASS, A_PLUS, DEFAULT_WEIGHTS, WATCHLIST, score_setup, unweighted_rule_set,
+)
 from pal.ldms.strategies import ablation_variants, ldms_library
 from pal.strategies.library import library
 from pal.strategies.spec import StrategySpec
@@ -133,6 +135,45 @@ def test_scoring_below_threshold_is_reject():
                     relative_strength=-0.01, catalyst_verified=False)
     assert s.classification == "reject"
     assert s.total < 75
+
+
+def test_scoring_weights_and_classes_match_the_docs():
+    """docs/LDMS.md is the source of truth: A+ 90, A 80, watchlist 75."""
+    assert DEFAULT_WEIGHTS == {
+        "htf_alignment": 15,
+        "liquidity_sweep": 15,
+        "displacement_structure": 15,
+        "fvg_ob_confluence": 15,
+        "vwap_confirmation": 10,
+        "relative_volume": 15,
+        "relative_strength": 5,
+        "verified_catalyst": 10,
+    }
+    assert A_PLUS == 90
+    assert A_CLASS == 80
+    assert WATCHLIST == 75
+    base = dict(htf_aligned=True, sweep_quality=1.0, displacement_structure=True,
+                fvg_ob_confluence=True, vwap_confirmed=True, relative_volume=3.0,
+                relative_strength=0.02, catalyst_verified=True)
+    assert score_setup(**base).classification == "A+"
+    # 100 - 15 = 85 sits in A, which the old 85 cutoff would have called A+.
+    middle = score_setup(**{**base, "htf_aligned": False})
+    assert middle.total == 85
+    assert middle.classification == "A"
+    watch = score_setup(**{**base, "htf_aligned": False, "vwap_confirmed": False})
+    assert watch.total == 75
+    assert watch.classification == "watchlist"
+
+
+def test_scoring_without_a_catalyst_cannot_be_a_plus():
+    s = score_setup(htf_aligned=True, sweep_quality=1.0,
+                    displacement_structure=True, fvg_ob_confluence=True,
+                    vwap_confirmed=True, relative_volume=3.0,
+                    relative_strength=0.02, catalyst_verified=False)
+    assert s.total == sum(DEFAULT_WEIGHTS.values()) - DEFAULT_WEIGHTS["verified_catalyst"]
+    assert s.total >= A_PLUS
+    assert s.classification == "A"
+    assert "verified_catalyst" not in s.missing
 
 
 def test_unweighted_rule_set_is_comparable():

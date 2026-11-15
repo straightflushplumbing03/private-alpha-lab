@@ -9,33 +9,46 @@ components. It is deliberately explicit about three things the brief demands:
 * the weights are hypotheses, not proven values, and the total never triggers an
   order on its own.
 
-The default weights follow the brief. They can be overridden so the score can be
-tested against a simpler unweighted rule set and checked for over-fitting.
+The default weights and cutoffs are the table in ``docs/LDMS.md``. They can be
+overridden so the score can be tested against a simpler unweighted rule set and
+checked for over-fitting. ``pal.ranking.setups`` reads these constants; it does
+not keep a second copy.
+
+``relative_volume`` and ``relative_strength`` are correlated. This function
+still reports both awards so an ablation can see each one. The per-symbol
+ranker drops the smaller of the two when both are positive, so a setup total
+does not count the pair twice.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-# Default weights (sum = 100). Hypotheses, not proven optimal values.
+# Documented weights (sum = 100). Hypotheses, not proven optimal values.
+# docs/LDMS.md is the spec. The previous constants in this file were
+# 15/15/20/15/10/10/10/5 with an A+ cutoff of 85 and no A class.
 DEFAULT_WEIGHTS = {
     "htf_alignment": 15,
     "liquidity_sweep": 15,
-    "displacement_structure": 20,
+    "displacement_structure": 15,
     "fvg_ob_confluence": 15,
     "vwap_confirmation": 10,
-    "relative_volume": 10,
-    "relative_strength": 10,
-    "verified_catalyst": 5,
+    "relative_volume": 15,
+    "relative_strength": 5,
+    "verified_catalyst": 10,
 }
 
-# Initial classification thresholds.
-A_PLUS = 85
+# Documented classification thresholds.
+A_PLUS = 90
+A_CLASS = 80
 WATCHLIST = 75
 
-# Correlated inputs that must not both be counted as independent evidence.
-# Relative volume and relative strength can move together; when both are present
-# and only one is genuinely available the caller can mark them as overlapping.
+# The setup ranker counts only the higher award inside each group.
 CORRELATED_GROUPS = (("relative_volume", "relative_strength"),)
+
+if abs(sum(DEFAULT_WEIGHTS.values()) - 100) > 1e-9:
+    raise RuntimeError("DEFAULT_WEIGHTS must sum to 100")
+if not (A_PLUS >= A_CLASS >= WATCHLIST):
+    raise RuntimeError("LDMS thresholds must satisfy A+ >= A >= watchlist")
 
 
 @dataclass
@@ -147,16 +160,31 @@ def score_setup(*, htf_aligned: bool | None = None,
 
     missing = [c.name for c in comps if not c.available]
     total = round(sum(c.points for c in comps), 4)
-    # Rejecting correlated double-count: when both relative-volume and
-    # relative-strength are unavailable the total is already capped by missing
-    # points; when both are present they remain separate, documented evidence.
+    # Both correlated components stay visible here. pal.ranking.setups is the
+    # path that refuses to add them together.
+    cls = classify_total(total, catalyst_awarded=catalyst_verified is True)
+    return SetupScore(components=comps, total=total, classification=cls, missing=missing)
+
+
+def classify_total(total: float, *, catalyst_awarded: bool) -> str:
+    """Map a point total to A+, A, watchlist, or reject.
+
+    A total at or above ``A_PLUS`` is not A+ unless the verified-catalyst
+    award is real. Without that award the setup is capped at A. Missing
+    catalyst points are already absent from ``total``; the cap also covers a
+    total that still reaches the cutoff (the other weights sum to 90).
+    """
     if total >= A_PLUS:
         cls = "A+"
+    elif total >= A_CLASS:
+        cls = "A"
     elif total >= WATCHLIST:
         cls = "watchlist"
     else:
         cls = "reject"
-    return SetupScore(components=comps, total=total, classification=cls, missing=missing)
+    if cls == "A+" and not catalyst_awarded:
+        return "A"
+    return cls
 
 
 def unweighted_rule_set(**kwargs) -> SetupScore:
