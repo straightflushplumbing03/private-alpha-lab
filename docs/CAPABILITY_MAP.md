@@ -55,7 +55,8 @@ Test suite: **280 passing**. CI: green on `Main`.
 | 6 | Paper trading (replay + forward) | `pal/paper/{simulator,forward}.py` | `tests/test_paper_ranking.py`, `tests/test_hardening.py` | Verified; never places an order |
 | 7 | Strategy ranking (multi-measure) | `pal/ranking/__init__.py` | `tests/test_paper_ranking.py` | Verified |
 | 8 | Security, auth, backups, logging | `pal/security/*`, `pal/db/backup.py`, `pal/logging_setup.py`, `pal/config.py` | `tests/test_security.py`, `tests/test_backup.py`, `tests/test_safety_invariants.py` | Verified |
-| — | Scanner / screener (universe pre-filter) | `pal/scanner/{__init__,store}.py`, `pal/cli.py scan` | `tests/test_scan.py` | Verified on synthetic data; honest about missing float/premarket (reports `degraded`, never a false match) |
+| — | US equities scanner | `pal/scanner/{engine,checks,config,session,snapshot}.py`, `pal/cli.py scan` | `tests/test_scanner.py` | Ranks stored bars; does not place orders. `scan` without `--preset` or `--criteria` |
+| — | Bar screener (universe pre-filter) | `pal/scanner/{screener,store}.py`, `pal/cli.py scan --preset` | `tests/test_scan.py` | Verified on synthetic data; missing float/premarket is `degraded`, never a false match. `scan --preset` or `--criteria` |
 
 ## Module-by-module detail
 

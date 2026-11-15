@@ -142,6 +142,41 @@ def cmd_paper(args) -> int:
     return 0
 
 
+def cmd_scan_market(args) -> int:
+    """Rank stored equities. Research only: this command does not place orders."""
+    from pathlib import Path
+
+    from pal.scanner import ScannerConfig
+
+    db = _db()
+    svc = ResearchService(db)
+    config = ScannerConfig.from_env()
+    if args.config:
+        config = config.overridden(
+            json.loads(Path(args.config).read_text(encoding="utf-8"))
+        )
+    symbols = None
+    if args.symbols:
+        symbols = [part.strip() for part in args.symbols.split(",") if part.strip()]
+    out = svc.scan_market(
+        config=config,
+        symbols=symbols,
+        dataset_ids=args.dataset,
+        as_of=args.as_of,
+        universe_as_of=args.universe_as_of,
+    )
+    if args.json:
+        print(json.dumps(out, indent=2))
+        return 0
+    print(out["universe_note"])
+    print(f"scanned {out['n_symbols']} symbols; eligible {out['n_eligible']}")
+    for row in out["results"][: args.top]:
+        flag = "eligible" if row["eligible"] else "excluded"
+        blockers = ",".join(row["blockers"]) or "-"
+        print(f"{row['rank']:3d}  {row['score']:8.2f}  {row['symbol']:<8}  {flag:<10}  {blockers}")
+    return 0
+
+
 def cmd_rank(args) -> int:
     db = _db()
     svc = ResearchService(db)
@@ -381,7 +416,7 @@ def cmd_coverage(args) -> int:
     return 0
 
 
-def cmd_scan(args) -> int:
+def cmd_screen(args) -> int:
     """Screen loaded datasets against a universe preset or explicit criteria."""
     svc = ResearchService(_db())
     criteria = None
@@ -425,6 +460,18 @@ def cmd_scan(args) -> int:
     if out.get("scan_id"):
         print(f"\nrecorded as {out['scan_id']}")
     return 0
+
+
+def cmd_scan(args) -> int:
+    """Dispatch the two tools that share the ``scan`` subcommand.
+
+    ``--preset`` or ``--criteria`` screens loaded bars and reports missing
+    inputs as degraded. Any other invocation ranks stored equities and does
+    not place orders.
+    """
+    if args.preset or args.criteria:
+        return cmd_screen(args)
+    return cmd_scan_market(args)
 
 
 def cmd_scan_history(args) -> int:
@@ -514,6 +561,49 @@ def cmd_intraday_plan(args) -> int:
         symbol=args.symbol, asset_class=args.asset_class, interval=args.interval,
         start=args.start, end=args.end,
         extended_hours=getattr(args, "premarket", False)), indent=2))
+    return 0
+
+
+def cmd_catalysts(args) -> int:
+    """Print catalysts for one or more tickers. Source errors are in the JSON."""
+    from datetime import timedelta
+
+    from pal.catalyst.engine import build_default_sources
+
+    tickers = list(args.tickers or [])
+    if args.ticker_csv:
+        tickers.append(args.ticker_csv)
+    if not tickers:
+        print("error: pass --ticker or --tickers", file=sys.stderr)
+        return 2
+    if args.no_edgar and args.no_news and args.no_halts:
+        print("error: every source was disabled", file=sys.stderr)
+        return 2
+    settings = load_settings()
+    assert_research_only()
+    sources = build_default_sources(settings)
+    if args.no_edgar:
+        sources = [s for s in sources if s.name != "sec_edgar"]
+    if args.no_news:
+        sources = [s for s in sources if s.name != "yfinance_news"]
+    if args.no_halts:
+        sources = [s for s in sources if s.name not in {"nasdaq_halts", "nyse_halts"}]
+    freshness = timedelta(hours=settings.catalyst_freshness_hours)
+    if args.freshness_hours is not None:
+        freshness = timedelta(hours=args.freshness_hours)
+    db = _db()
+    # The service is the shared entry point. Sources are built here so the
+    # disable flags stay a CLI concern and still go through ResearchService.
+    try:
+        out = ResearchService(db).catalysts_for(
+            tickers, start=args.start, end=args.end, sources=sources,
+            freshness_hours=(freshness.total_seconds() / 3600))
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(out, indent=2))
+    if out["errors"] and not out["catalysts"]:
+        return 1
     return 0
 
 
@@ -643,6 +733,31 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--limit", type=int, default=25)
     r.set_defaults(func=cmd_rank)
 
+    sc = sub.add_parser(
+        "scan",
+        help="rank stored equities, or screen loaded bars with --preset/--criteria",
+    )
+    sc.add_argument("--symbols", help="comma-separated symbols to rank")
+    sc.add_argument("--dataset", action="append", type=int,
+                    help="dataset id to include (repeatable)")
+    sc.add_argument("--as-of", dest="as_of",
+                    help="UTC timestamp; bars after this are ignored (ranking scanner)")
+    sc.add_argument("--universe-as-of", dest="universe_as_of",
+                    help="restrict the ranking scanner to point-in-time members on this date")
+    sc.add_argument("--config", help="JSON file of ranking-scanner config overrides")
+    sc.add_argument("--json", action="store_true", help="print the full result as JSON")
+    sc.add_argument("--top", type=int, default=50, help="rows to print in the ranking report")
+    sc.add_argument("--preset", choices=["equity-smallcap", "equity-liquid",
+                                         "futures-index"],
+                    help="screen loaded datasets with a built-in universe preset")
+    sc.add_argument("--criteria", help="explicit screening criteria as a JSON list")
+    sc.add_argument("--symbol", action="append",
+                    help="restrict the screen to a symbol (repeatable)")
+    sc.add_argument("--notes", default="", help="free-text note stored with the screen")
+    sc.add_argument("--no-record", action="store_true",
+                    help="do not write the screen to the append-only scan log")
+    sc.set_defaults(func=cmd_scan)
+
     b = sub.add_parser("backup", help="back up the database")
     b.add_argument("--keep", type=int, default=10)
     b.set_defaults(func=cmd_backup)
@@ -712,20 +827,6 @@ def build_parser() -> argparse.ArgumentParser:
     cov.add_argument("--text", action="store_true", help="human-readable report")
     cov.set_defaults(func=cmd_coverage)
 
-    sc = sub.add_parser("scan", help="screen loaded datasets against a universe preset")
-    sc.add_argument("--preset", choices=["equity-smallcap", "equity-liquid",
-                                         "futures-index"],
-                    help="built-in universe to screen for")
-    sc.add_argument("--criteria", help="explicit criteria as a JSON list (overrides --preset)")
-    sc.add_argument("--symbol", action="append", help="restrict to a symbol (repeatable)")
-    sc.add_argument("--dataset", type=int, action="append",
-                    help="restrict to a dataset id (repeatable)")
-    sc.add_argument("--notes", default="", help="free-text note stored with the scan")
-    sc.add_argument("--no-record", action="store_true",
-                    help="do not write the scan to the append-only scan log")
-    sc.add_argument("--json", action="store_true", help="print the full report as JSON")
-    sc.set_defaults(func=cmd_scan)
-
     sch = sub.add_parser("scan-history", help="show recorded screens")
     sch.add_argument("--limit", type=int, default=25)
     sch.add_argument("--json", action="store_true")
@@ -761,6 +862,23 @@ def build_parser() -> argparse.ArgumentParser:
     ip.add_argument("--premarket", action="store_true",
                     help="include extended-hours session windows")
     ip.set_defaults(func=cmd_intraday_plan)
+
+    cat = sub.add_parser(
+        "catalysts",
+        help="detect offerings, dilution, halts and other catalysts for a ticker")
+    cat.add_argument("--ticker", action="append", dest="tickers", default=[],
+                     help="ticker (repeatable)")
+    cat.add_argument("--tickers", dest="ticker_csv", default="",
+                     help="comma-separated tickers")
+    cat.add_argument("--start", default=None, help="window start (YYYY-MM-DD or ISO)")
+    cat.add_argument("--end", default=None, help="window end, inclusive when a date")
+    cat.add_argument("--freshness-hours", dest="freshness_hours", type=float, default=None,
+                     help="events older than this are flagged stale (default 72)")
+    cat.add_argument("--no-edgar", action="store_true", help="skip SEC filings")
+    cat.add_argument("--no-news", action="store_true", help="skip yfinance headlines")
+    cat.add_argument("--no-halts", action="store_true",
+                     help="skip Nasdaq and NYSE halt feeds")
+    cat.set_defaults(func=cmd_catalysts)
     return p
 
 

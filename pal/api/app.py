@@ -20,6 +20,7 @@ from flask import Flask, g, jsonify, request, send_from_directory
 
 from pal.api.dashboard import DashboardService
 from pal.api.services import ResearchService
+from pal.bootstrap import bootstrap_user
 from pal.config import Settings, assert_research_only
 from pal.db import Database
 from pal.logging_setup import configure as configure_logging
@@ -47,6 +48,12 @@ def create_app(db: Database, settings: Settings) -> Flask:
     )
     dashboard = DashboardService(db)
     research = ResearchService(db)
+
+    # Seed the operator account on a hosted deploy (no interactive shell).
+    # No-op unless PAL_BOOTSTRAP_EMAIL and PAL_BOOTSTRAP_PASSWORD are set.
+    boot = bootstrap_user(db)
+    if boot.get("action") not in ("skipped", "exists"):
+        log.warning("bootstrap: %s", boot)
 
     def _extract_token() -> str | None:
         header = request.headers.get("Authorization", "")
@@ -347,6 +354,22 @@ def create_app(db: Database, settings: Settings) -> Flask:
     @require_auth
     def provider_budget():
         return jsonify(research.provider_budget())
+
+    # -- catalysts ------------------------------------------------------
+    @app.get("/api/catalysts")
+    @require_auth
+    def catalysts():
+        raw = (request.args.get("tickers") or request.args.get("ticker") or "").strip()
+        if not raw:
+            return jsonify({"error": "ticker or tickers is required"}), 400
+        try:
+            out = research.catalysts_for(
+                raw, start=request.args.get("start") or None,
+                end=request.args.get("end") or None,
+                freshness_hours=request.args.get("freshness_hours", type=float))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify(out)
 
     # -- universe --------------------------------------------------------
     @app.get("/api/universe")

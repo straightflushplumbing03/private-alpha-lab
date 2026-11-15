@@ -71,6 +71,32 @@ class ResearchService:
         return {"recent": self.manifest.recent(limit=limit),
                 "summary": self.manifest.summary()}
 
+    def catalysts_for(self, tickers, *, start: str | None = None,
+                      end: str | None = None,
+                      freshness_hours: float | None = None,
+                      lookback_days: int | None = None,
+                      sources=None, now=None) -> dict:
+        """Catalysts for one or more tickers. ``sources`` is injectable for tests."""
+        from datetime import timedelta
+
+        from pal.catalyst.engine import build_default_sources, get_catalysts
+        from pal.config import load_settings
+
+        settings = load_settings()
+        if sources is None:
+            sources = build_default_sources(settings)
+        if freshness_hours is None:
+            freshness = timedelta(hours=settings.catalyst_freshness_hours)
+        else:
+            freshness = timedelta(hours=float(freshness_hours))
+        lookback = (settings.catalyst_lookback_days if lookback_days is None
+                    else int(lookback_days))
+        result = get_catalysts(
+            tickers, start=start, end=end, sources=sources, now=now,
+            freshness=freshness, lookback_days=lookback,
+            user_agent=settings.sec_user_agent or None)
+        return result.to_dict()
+
     def plan_intraday(self, *, symbol: str, asset_class: str, interval: str,
                       start: str, end: str,
                       extended_hours: bool = False) -> dict:
@@ -119,6 +145,30 @@ class ResearchService:
         from pal.data.pit_sources import enrich_with_cik
 
         return enrich_with_cik(db=self.db, edgar=self.ingest.edgar)
+
+    def scan_market(self, *, config=None, frames=None, dataset_ids=None,
+                    symbols=None, as_of=None, universe_as_of=None) -> dict:
+        """Rank symbols with the research scanner.
+
+        Reads stored bars (or caller-supplied frames). Does not fetch and
+        does not place orders.
+        """
+        from pal.scanner import ScannerConfig, ScannerEngine
+
+        if isinstance(config, dict):
+            cfg = ScannerConfig.from_env().overridden(config)
+        elif config is None:
+            cfg = ScannerConfig.from_env()
+        else:
+            cfg = config
+        engine = ScannerEngine(cfg, data=self.data, universe=self.universe)
+        return engine.scan(
+            frames=frames,
+            dataset_ids=dataset_ids,
+            symbols=symbols,
+            as_of=as_of,
+            universe_as_of=universe_as_of,
+        ).to_dict()
 
     # -- strategies ------------------------------------------------------
     def strategies(self) -> list[dict]:

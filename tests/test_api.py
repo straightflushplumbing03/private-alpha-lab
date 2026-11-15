@@ -39,6 +39,10 @@ def test_dashboard_requires_auth(client):
     assert client.get("/api/dashboard").status_code == 401
 
 
+def test_catalysts_route_requires_auth(client):
+    assert client.get("/api/catalysts?ticker=ABCD").status_code == 401
+
+
 def test_login_flow_sets_cookie_and_grants_access(app, client):
     _, db = app
     _make_user(db)
