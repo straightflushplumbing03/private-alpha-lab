@@ -332,9 +332,9 @@ class MarketDataService:
             "available": http_ok and alpaca_configured(),
             "requires_credentials": True,
             "note": (
-                "Free Alpaca IEX market data (data.alpaca.markets, feed=iex). "
-                "Off unless ALPACA_API_KEY_ID and ALPACA_API_SECRET_KEY are set. "
-                "Not a trading connection and not the paid SIP feed."
+                "Free IEX quotes, trades, minute bars, and snapshots "
+                "(data.alpaca.markets). Off unless both Alpaca keys are set. "
+                "Not a trading connection."
             ),
         })
         return status

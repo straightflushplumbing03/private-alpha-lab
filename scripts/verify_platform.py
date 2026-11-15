@@ -71,7 +71,8 @@ def main() -> int:
             get_adapter(name, **({"path": "x.csv"} if name == "csv" else {}))
             if name == "alpaca":
                 adapters[name] = (
-                    "available (free IEX market data; credentials off by default)"
+                    "available (free IEX quotes, trades, bars, snapshots; "
+                    "credentials off by default)"
                 )
             else:
                 adapters[name] = "available"

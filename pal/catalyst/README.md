@@ -30,6 +30,8 @@ network.
 | Yahoo headlines | `yfinance_news` | Recent headlines from an injectable `yfinance` module. Not a historical archive. | provider publish time |
 | Nasdaq halts | `nasdaq_halts` | Public RSS `nasdaqtrader.com/rss.aspx?feed=tradehalts` | `HaltDate` + `HaltTime`, read as `America/New_York` |
 | NYSE halts | `nyse_halts` | Public JSON `nyse.com/api/trade-halts/current` | `formatedHaltDate` + `formatedHaltTime`, read as `America/New_York` |
+| Alpaca news | `alpaca_news` | Free Benzinga headlines from `data.alpaca.markets`. Added only when both Alpaca keys are set. | `created_at` |
+| Finnhub news | `finnhub_news` | Free-tier company news. Added only when `FINNHUB_API_KEY` is set. | Unix `datetime` |
 
 EDGAR requests go through `EdgarUniverseSource` (declared User-Agent, at most
 about 8 requests/second). Set `PAL_SEC_USER_AGENT` (or `EDGAR_USER_AGENT`) to a

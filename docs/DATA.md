@@ -11,11 +11,13 @@ it has and what it does not.
 | `yfinance` | none | equities, index futures | 1m–1wk | yes | yes | yes | Free, unofficial Yahoo data. Not for redistribution. |
 | `csv` | none | any | any | yes (column) | yes (column) | yes (column) | You supply the file. |
 | `stooq` | none | equities | 1d | no | no | no | Free; daily only. |
-| `alpaca` | optional | US equities | 1m–1d | no | no | no | Free IEX feed only. Off until both keys are set. Market data only. |
+| `alpaca` | optional | US equities | 1m–1d, plus latest quote, trade, and snapshot | no | no | headlines via catalyst | Free IEX only. Off until both keys are set. Market data only. |
 
-Paid providers (`polygon`, `alpha_vantage`, `finnhub`, `databento`, `massive`)
-are **not implemented** and are refused by `get_adapter`. Alpaca's free IEX
-feed is a free adapter, not one of these. The paid SIP feed is not requested.
+Paid bar adapters (`polygon`, `alpha_vantage`, `finnhub`, `databento`,
+`massive`) are **not implemented** and are refused by `get_adapter`. `finnhub`
+in that list is the paid OHLCV adapter. Free Finnhub news and share counts
+are a separate client, off until `FINNHUB_API_KEY` is set. The `alpaca` row
+above is the free IEX feed, not the paid SIP tape.
 
 ### yfinance (free, no key)
 
@@ -96,10 +98,8 @@ egress; it is left in place for that reason.
 
 ## Paid providers
 
-Paid providers (`polygon`, `alpha_vantage`, `finnhub`, `databento`,
-`massive`) are **not implemented** and are refused by `get_adapter`. Alpaca's
-free IEX market-data feed is separate and does not require
-`PAL_ALLOW_PAID_DATA`. Even if
+Paid bar adapters (`polygon`, `alpha_vantage`, `finnhub`, `databento`,
+`massive`) are **not implemented** and are refused by `get_adapter`. Even if
 implemented, `pal/data/budget.py` blocks any paid call unless the operator sets
 `PAL_ALLOW_PAID_DATA=true` **and** a positive cap. Defaults: disabled, cap 0.
 Every paid call would be recorded in `provider_usage`.
