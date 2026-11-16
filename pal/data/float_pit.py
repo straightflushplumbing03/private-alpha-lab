@@ -11,7 +11,9 @@ from __future__ import annotations
 import pandas as pd
 
 FLOAT_NOT_POINT_IN_TIME = "float not point-in-time"
-FLOAT_FEATURES = frozenset({"float_proxy", "float_rotation"})
+FLOAT_FEATURES = frozenset({
+    "float_proxy", "float_rotation", "float_below_25m", "float_below_50m",
+})
 
 
 def float_backtest_warning(frame: pd.DataFrame, feature_names) -> str | None:

@@ -32,7 +32,7 @@ from pal.experiments.store import ExperimentStore
 from pal.paper.forward import ForwardObserver
 from pal.paper.simulator import PaperExecution, PaperTrader, portfolio_exposure
 from pal.ranking import rank_experiments, validated
-from pal.strategies.library import by_asset_class, library as strategy_library
+from pal.strategies.library import by_asset_class, library as strategy_library, resolve_strategy
 from pal.strategies.registry import StrategyRegistry
 from pal.strategies.spec import StrategySpec
 
@@ -195,20 +195,44 @@ class ResearchService:
 
     # -- strategies ------------------------------------------------------
     def strategies(self) -> list[dict]:
+        from pal.strategies.original import PROMOTED_STRATEGY_KEY, original_library
+
         out = []
         for key, spec in strategy_library().items():
             out.append({
                 "key": key, "description": spec.description,
                 "hypothesis": spec.hypothesis, "direction": spec.direction,
                 "family": spec.family, "asset_class": spec.asset_class,
+                "role": "library",
+                "promoted": key == PROMOTED_STRATEGY_KEY,
                 "config": spec.config(),
             })
+        for key, spec in original_library().items():
+            out.append({
+                "key": key, "description": spec.description,
+                "hypothesis": spec.hypothesis, "direction": spec.direction,
+                "family": spec.family, "asset_class": spec.asset_class,
+                "role": "research_hypothesis",
+                "promoted": False,
+                "config": spec.config(),
+            })
+        from pal.strategies.replication import trend_rs_ma200
+        spec = trend_rs_ma200()
+        out.append({
+            "key": spec.key, "description": spec.description,
+            "hypothesis": spec.hypothesis, "direction": spec.direction,
+            "family": spec.family, "asset_class": spec.asset_class,
+            "role": "replication",
+            "promoted": False,
+            "config": spec.config(),
+        })
         return out
 
     # -- campaigns -------------------------------------------------------
     def run_campaign(self, *, dataset_id: int, include_generated: bool = True,
                      quantile: float = 0.8, asset_class: str | None = None,
-                     notes: str = "", candidate_family: str | None = None) -> dict:
+                     notes: str = "", candidate_family: str | None = None,
+                     research_set: str | None = None) -> dict:
         ds = self.data.get_dataset(dataset_id)
         if not ds:
             raise ValueError(f"dataset {dataset_id} not found")
@@ -220,8 +244,13 @@ class ResearchService:
 
         # Prefer the hypotheses written for this asset class so equities and
         # futures are researched separately, as required.
-        pool = by_asset_class(asset_class) or strategy_library()
-        candidates = list(pool.values())
+        if research_set:
+            from pal.strategies.original import research_candidates
+            candidates = research_candidates(research_set)
+            include_generated = False
+        else:
+            pool = by_asset_class(asset_class) or strategy_library()
+            candidates = list(pool.values())
         if candidate_family:
             candidates = [c for c in candidates if c.family == candidate_family]
         if include_generated:
@@ -256,7 +285,7 @@ class ResearchService:
                 cfg, description=cfg.get("description", ""),
                 hypothesis=cfg.get("hypothesis", ""))
         else:
-            spec = strategy_library().get(strategy_key)
+            spec = resolve_strategy(strategy_key)
             if spec is None:
                 raise ValueError(f"unknown strategy: {strategy_key}")
         cost = cost_for(ds["asset_class"], frame)
@@ -302,7 +331,7 @@ class ResearchService:
         if not ds:
             raise ValueError(f"dataset {dataset_id} not found")
         frame = self.data.load_frame(dataset_id)
-        spec = strategy_library().get(strategy_key)
+        spec = resolve_strategy(strategy_key)
         if spec is None:
             raise ValueError(f"unknown strategy: {strategy_key}")
         cost = cost_for(ds["asset_class"], frame)
@@ -317,7 +346,7 @@ class ResearchService:
         if not ds:
             raise ValueError(f"dataset {dataset_id} not found")
         frame = self.data.load_frame(dataset_id)
-        spec = strategy_library().get(strategy_key)
+        spec = resolve_strategy(strategy_key)
         if spec is None:
             raise ValueError(f"unknown strategy: {strategy_key}")
         cost = cost_for(ds["asset_class"], frame)
