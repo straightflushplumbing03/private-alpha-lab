@@ -397,6 +397,102 @@ CREATE TABLE IF NOT EXISTS corporate_actions (
     note TEXT,
     UNIQUE (symbol, action_date, action_type)
 );
+
+-- PAL Quantum / Edge Discovery. Every generated hypothesis that is attempted
+-- is stored, including skips, so the trial count used for FDR and deflated
+-- Sharpe is the count that was actually tested.
+CREATE TABLE IF NOT EXISTS quantum_searches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    search_id TEXT NOT NULL UNIQUE,
+    dataset_id INTEGER,
+    symbol TEXT,
+    interval TEXT,
+    source TEXT,
+    n_definitions INTEGER,
+    n_tested INTEGER,
+    n_skipped INTEGER,
+    n_selected INTEGER,
+    fdr_alpha REAL,
+    permutations INTEGER,
+    shuffled_fdr_passes REAL,
+    data_report_json TEXT,
+    top_json TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS quantum_trials (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    search_id TEXT NOT NULL,
+    hypothesis_key TEXT NOT NULL,
+    expression TEXT NOT NULL,
+    side TEXT NOT NULL,
+    horizon TEXT NOT NULL,
+    horizon_bars INTEGER,
+    status TEXT NOT NULL,
+    train_trades INTEGER,
+    train_expectancy REAL,
+    train_t REAL,
+    p_value REAL,
+    q_value REAL,
+    bh_reject INTEGER,
+    permutation_p REAL,
+    dsr REAL,
+    validation_trades INTEGER,
+    validation_expectancy REAL,
+    oos_trades INTEGER,
+    oos_expectancy REAL,
+    oos_profit_factor REAL,
+    oos_win_rate REAL,
+    oos_max_drawdown REAL,
+    holdout_trades INTEGER,
+    holdout_expectancy REAL,
+    holdout_profit_factor REAL,
+    holdout_win_rate REAL,
+    holdout_max_drawdown REAL,
+    walk_forward_fraction REAL,
+    selected INTEGER NOT NULL DEFAULT 0,
+    reason TEXT,
+    n_trials INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS quantum_lifecycle (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    strategy_key TEXT NOT NULL,
+    program_key TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    interval TEXT NOT NULL,
+    dataset_id INTEGER,
+    run_id TEXT,
+    state TEXT NOT NULL,
+    forward_after_ts TEXT,
+    trading_days_elapsed INTEGER NOT NULL DEFAULT 0,
+    window_min_days INTEGER NOT NULL DEFAULT 60,
+    window_target_days INTEGER NOT NULL DEFAULT 90,
+    research_validated INTEGER NOT NULL DEFAULT 0,
+    backtest_expectancy REAL,
+    backtest_win_rate REAL,
+    backtest_profit_factor REAL,
+    backtest_max_drawdown REAL,
+    forward_trades INTEGER NOT NULL DEFAULT 0,
+    forward_expectancy REAL,
+    forward_win_rate REAL,
+    forward_profit_factor REAL,
+    forward_pnl REAL,
+    forward_max_drawdown REAL,
+    decay_reason TEXT,
+    reasons_json TEXT,
+    notes TEXT,
+    updated_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS quantum_schedule_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    status TEXT NOT NULL,
+    summary_json TEXT
+);
 """
 
 

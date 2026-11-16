@@ -106,6 +106,24 @@ def cmd_campaign(args) -> int:
 
 
 
+def cmd_quantum(args) -> int:
+    """Scheduled or one-shot edge discovery. No orders."""
+    from pal.quantum.schedule import run_scheduled
+    db = _db()
+    if args.quantum_command == "status":
+        from pal.quantum.service import QuantumService
+        print(json.dumps(QuantumService(db).snapshot(), default=str))
+        return 0
+    try:
+        out = run_scheduled(db, args)
+    except Exception as exc:
+        print(f"quantum failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
+    out.pop("trials", None)
+    print(json.dumps(out, default=str))
+    return 0 if out.get("ok", True) else 1
+
+
 def cmd_experiment(args) -> int:
     db = _db()
     svc = ResearchService(db)
@@ -924,6 +942,21 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("seed", help="load demo datasets").set_defaults(func=cmd_seed)
     sub.add_parser("serve", help="run the dashboard server").set_defaults(func=cmd_serve)
+
+    q = sub.add_parser("quantum", help="edge discovery: search, schedule, or show the top 10")
+    qsub = q.add_subparsers(dest="quantum_command", required=True)
+    qd = qsub.add_parser("discover", help="run edge discovery (cron-friendly, no prompts)")
+    qd.add_argument("--dataset", type=int, default=None)
+    qd.add_argument("--dry-run", action="store_true")
+    qd.add_argument("--permutations", type=int, default=5)
+    qd.add_argument("--fetch", action="store_true")
+    qd.add_argument("--adapter", default="yfinance")
+    qd.add_argument("--symbol", default="QQQ")
+    qd.add_argument("--interval", default="5m")
+    qd.add_argument("--start", default="2026-09-01")
+    qd.add_argument("--end", default="2026-11-17")
+    qd.set_defaults(func=cmd_quantum)
+    qsub.add_parser("status", help="show the latest search, top 10, and paper windows").set_defaults(func=cmd_quantum)
 
     idp = sub.add_parser("identity",
                          help="security master: build from EDGAR, inspect, resolve")
