@@ -170,16 +170,22 @@ def sortino_ratio(returns: list[float] | np.ndarray) -> float | None:
 
 
 def deflated_for_search(*, sharpe: float, n_obs: int, n_trials: int,
-                        skew: float = 0.0, kurtosis: float = 3.0) -> float:
+                        skew: float = 0.0, kurtosis: float = 3.0,
+                        variance_of_sharpe: float | None = None) -> float:
     """Deflated Sharpe at a caller-supplied trial count.
 
     Use the full research grid, not only the strategies that shared one
     symbol's campaign, when the question is whether the winner of the whole
     search is a selection artifact.
+
+    ``sharpe`` is the per-period (per-trade) Sharpe and ``variance_of_sharpe``
+    the cross-trial variance of those per-period Sharpes; see
+    ``pal.backtest.validation.deflated_sharpe_ratio``.
     """
     return round(deflated_sharpe_ratio(
         sharpe=sharpe, n_obs=n_obs, n_trials=n_trials,
-        skew=skew, kurtosis=kurtosis), 6)
+        skew=skew, kurtosis=kurtosis,
+        variance_of_sharpe=variance_of_sharpe), 6)
 
 
 def is_keeper(*, validated_ok: bool, holdout_expectancy: float,

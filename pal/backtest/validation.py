@@ -77,11 +77,21 @@ def slice_frame(frame: pd.DataFrame, rng: tuple[int, int]) -> pd.DataFrame:
 
 
 def walk_forward_folds(n: int, *, train_size: int, test_size: int,
-                       step: int | None = None, embargo: int = 0):
+                       step: int | None = None, embargo: int = 0,
+                       anchored: bool = False, include_partial: bool = False,
+                       min_test_size: int = 1):
     """Yield (train_range, test_range) chronological folds with an embargo.
 
     ``embargo`` leaves a gap between the training window and the test window so
     that overlapping labels cannot leak from train into test.
+
+    ``anchored=False`` (default) rolls a fixed-size training window forward.
+    ``anchored=True`` keeps the training start at 0, so each fold trains on all
+    data before its test window (expanding window).
+
+    ``include_partial=True`` adds a final, shorter test window that runs to
+    ``n`` when the remainder is at least ``min_test_size`` bars, so the tail of
+    the sample is not silently left unchecked.
     """
     if train_size <= 0 or test_size <= 0:
         raise ValueError("window sizes must be positive")
@@ -89,17 +99,81 @@ def walk_forward_folds(n: int, *, train_size: int, test_size: int,
         raise ValueError("embargo must be non-negative")
     step = step or test_size
     start = 0
-    while start + train_size + embargo + test_size <= n:
+    while True:
+        train_start = 0 if anchored else start
         train_end = start + train_size
         test_start = train_end + embargo
-        yield (start, train_end), (test_start, test_start + test_size)
-        start += step
+        if test_start + test_size <= n:
+            yield (train_start, train_end), (test_start, test_start + test_size)
+            start += step
+            continue
+        if include_partial and n - test_start >= max(1, min_test_size):
+            yield (train_start, train_end), (test_start, n)
+        break
+
+
+def walk_forward_reselect(n: int, *, select, evaluate, train_size: int,
+                          test_size: int, step: int | None = None,
+                          embargo: int = 0, anchored: bool = True,
+                          include_partial: bool = True,
+                          min_test_size: int = 1) -> dict:
+    """Walk-forward validation that re-runs the selection in every fold.
+
+    ``select(train_range)`` returns the choice made using ONLY the training
+    window (any hashable key, or ``None`` when nothing qualifies).
+    ``evaluate(choice, test_range)`` returns the out-of-sample score of that
+    choice on the following test window (a float, or ``None`` when it cannot
+    be scored).
+
+    Every fold is used, through the end of the sample when ``include_partial``
+    is set. The result reports how many folds ran, how many re-selections
+    happened (the choice differs from the previous fold's), and the fraction
+    of scored folds with a positive out-of-sample score. This measures the
+    whole selection procedure out of sample, not one fixed candidate.
+    """
+    folds = []
+    previous = object()
+    reselections = 0
+    for k, (tr, te) in enumerate(walk_forward_folds(
+            n, train_size=train_size, test_size=test_size, step=step,
+            embargo=embargo, anchored=anchored, include_partial=include_partial,
+            min_test_size=min_test_size)):
+        choice = select(tr)
+        if k > 0 and choice != previous:
+            reselections += 1
+        previous = choice
+        score = evaluate(choice, te) if choice is not None else None
+        if score is not None:
+            score = float(score)
+            if not math.isfinite(score):
+                score = None
+        folds.append({"fold": k, "train_range": [int(tr[0]), int(tr[1])],
+                      "test_range": [int(te[0]), int(te[1])],
+                      "selected": choice, "oos_score": score})
+    scored = [f["oos_score"] for f in folds if f["oos_score"] is not None]
+    last_test_end = folds[-1]["test_range"][1] if folds else 0
+    return {
+        "n_folds": len(folds),
+        "n_selections_made": sum(1 for f in folds if f["selected"] is not None),
+        "n_reselections": reselections,
+        "n_scored": len(scored),
+        "positive_fraction": (sum(1 for x in scored if x > 0) / len(scored)) if scored else 0.0,
+        "mean_oos_score": float(np.mean(scored)) if scored else None,
+        "covers_through": int(last_test_end),
+        "anchored": bool(anchored),
+        "folds": folds,
+    }
 
 
 
 # -- multiple testing ----------------------------------------------------
 def expected_max_sharpe(n_trials: int, *, variance_of_sharpe: float = 1.0) -> float:
-    """Expected maximum Sharpe from ``n_trials`` independent null strategies."""
+    """Expected maximum Sharpe from ``n_trials`` independent null strategies.
+
+    ``variance_of_sharpe`` must be in the SAME per-period units as the Sharpe
+    ratio being deflated: the cross-trial variance of the trials' per-period
+    Sharpe estimates (Bailey & Lopez de Prado 2014), not 1.0.
+    """
     if n_trials < 2:
         return 0.0
     e = math.e
@@ -113,16 +187,81 @@ def bonferroni_p(p_value: float, n_trials: int) -> float:
     return min(1.0, max(0.0, p_value) * max(1, n_trials))
 
 
-def deflated_sharpe_ratio(*, sharpe: float, n_obs: int, n_trials: int,
-                          skew: float = 0.0, kurtosis: float = 3.0) -> float:
-    """Probability that the observed Sharpe exceeds what selection alone yields.
+def sharpe_moments(returns) -> dict:
+    """Per-period Sharpe, skewness and (non-excess) kurtosis of a return series.
 
-    A value near 1 means the result is unlikely to be a product of searching
-    many configurations; near 0 means it probably is.
+    The Sharpe is mean / sample std of the per-period (per-trade or per-bar)
+    returns: not annualised and not multiplied by sqrt(n). That is the unit
+    ``deflated_sharpe_ratio`` expects. Kurtosis is Pearson's (normal = 3).
     """
-    if n_obs < 3 or sharpe == 0:
+    x = np.asarray(returns, dtype=float)
+    x = x[np.isfinite(x)]
+    n = int(x.size)
+    if n < 2:
+        return {"sharpe": 0.0, "skew": 0.0, "kurtosis": 3.0, "n": n}
+    sd = float(x.std(ddof=1))
+    if not sd > 0:
+        return {"sharpe": 0.0, "skew": 0.0, "kurtosis": 3.0, "n": n}
+    centered = x - x.mean()
+    m2 = float(np.mean(centered ** 2))
+    skew = float(np.mean(centered ** 3) / m2 ** 1.5) if m2 > 0 else 0.0
+    kurt = float(np.mean(centered ** 4) / m2 ** 2) if m2 > 0 else 3.0
+    return {"sharpe": float(x.mean() / sd), "skew": skew, "kurtosis": kurt, "n": n}
+
+
+def sharpe_estimate_variance(n_obs: int, *, sharpe: float = 0.0,
+                             skew: float = 0.0, kurtosis: float = 3.0) -> float:
+    """Sampling variance of a per-period Sharpe estimate (Lo 2002 / Mertens 2002).
+
+    Used as the cross-trial variance when only one trial's statistics are
+    available: under the null (SR = 0) it is 1 / (n_obs - 1).
+    """
+    if n_obs < 2:
+        return float("nan")
+    term = 1 - skew * sharpe + ((kurtosis - 1) / 4.0) * sharpe ** 2
+    return max(term, 0.0) / (n_obs - 1)
+
+
+def trial_sharpe_variance(sharpes) -> float | None:
+    """Cross-trial variance of per-period Sharpe estimates (ddof=1)."""
+    x = np.asarray([s for s in sharpes if s is not None], dtype=float)
+    x = x[np.isfinite(x)]
+    if x.size < 2:
+        return None
+    v = float(x.var(ddof=1))
+    return v if v > 0 else None
+
+
+def deflated_sharpe_ratio(*, sharpe: float, n_obs: int, n_trials: int,
+                          skew: float = 0.0, kurtosis: float = 3.0,
+                          variance_of_sharpe: float | None = None) -> float:
+    """Deflated Sharpe Ratio (Bailey & Lopez de Prado 2014).
+
+    Probability that the true Sharpe exceeds the expected maximum Sharpe of
+    ``n_trials`` null trials. A value near 1 means the result is unlikely to
+    be a product of searching many configurations; near 0 means it probably is.
+
+    Units matter:
+
+    * ``sharpe`` is the PER-PERIOD Sharpe of the selected trial (mean / std of
+      its per-period or per-trade returns): not annualised and not
+      multiplied by sqrt(n_obs). See ``sharpe_moments``.
+    * ``variance_of_sharpe`` is the cross-trial variance of the trials'
+      per-period Sharpe estimates (``trial_sharpe_variance``). When it is not
+      supplied, the null sampling variance 1 / (n_obs - 1) is used, which is
+      the minimum dispersion a search of pure-noise trials would show.
+    * ``kurtosis`` is non-excess (normal = 3).
+
+    The previous implementation deflated against a fixed variance of 1.0, so
+    the benchmark Sharpe was about 2.3 per period at 60 trials and the DSR was
+    effectively always 0.
+    """
+    if n_obs < 3 or sharpe == 0 or not math.isfinite(sharpe):
         return 0.0
-    sr0 = expected_max_sharpe(n_trials)
+    if variance_of_sharpe is None or not math.isfinite(variance_of_sharpe) \
+            or variance_of_sharpe <= 0:
+        variance_of_sharpe = 1.0 / (n_obs - 1)
+    sr0 = expected_max_sharpe(n_trials, variance_of_sharpe=variance_of_sharpe)
     denom = 1 - skew * sharpe + ((kurtosis - 1) / 4.0) * sharpe ** 2
     if denom <= 0:
         return 0.0

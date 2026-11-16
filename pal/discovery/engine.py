@@ -18,6 +18,7 @@ evaluated once, for the record, and its result is reported separately.
 from __future__ import annotations
 
 import dataclasses
+import math
 
 import pandas as pd
 
@@ -255,8 +256,11 @@ class DiscoveryEngine:
         oos_m = oos.metrics
         deflated = {
             "n_trials": n_trials,
+            # ``m.sharpe`` is mean/std * sqrt(trades); the DSR needs the
+            # per-trade Sharpe, so the sqrt(trades) scaling is removed here.
             "dsr": round(deflated_sharpe_ratio(
-                sharpe=m.sharpe, n_obs=max(3, m.trades), n_trials=n_trials), 6),
+                sharpe=m.sharpe / math.sqrt(max(1, m.trades)),
+                n_obs=m.trades, n_trials=n_trials), 6),
             "bonferroni_p": round(min(1.0, m.p_value * max(1, n_trials)), 6),
         }
         consistency = _oos_consistency(folds, m, oos_m)

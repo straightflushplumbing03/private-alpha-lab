@@ -10,8 +10,16 @@ folds on the pre-holdout sample. The locked holdout is scored after that
 decision and cannot change it.
 
 Benjamini-Hochberg is applied to the p-values of the trials that were actually
-tested. Deflated Sharpe uses that same trial count. A shuffled-label pass
-count is the null baseline for the whole search.
+tested. Deflated Sharpe uses that same trial count, each trial's per-trade
+Sharpe with its skew and kurtosis, and the cross-trial variance of those
+per-trade Sharpes. A shuffled-label pass count is the null baseline for the
+whole search.
+
+Walk-forward is anchored and covers every fold of the pre-holdout sample.
+Each trial reports the fraction of folds with positive net expectancy, and
+each horizon also reports a walk-forward with per-fold re-selection: the
+search is re-run on each fold's training window and its pick is scored on the
+next test window.
 """
 from __future__ import annotations
 
@@ -22,7 +30,14 @@ import pandas as pd
 from scipy.stats import t as student_t
 
 from pal.backtest.costs import EQUITY_DEFAULT, CostModel
-from pal.backtest.validation import chronological_split, deflated_sharpe_ratio, walk_forward_folds
+from pal.backtest.validation import (
+    chronological_split,
+    deflated_sharpe_ratio,
+    sharpe_moments,
+    trial_sharpe_variance,
+    walk_forward_folds,
+    walk_forward_reselect,
+)
 from pal.features import compute as compute_features
 from pal.quantum import features as _features  # noqa: F401
 from pal.quantum.data_foundation import inspect_frame, median_bar_minutes
@@ -227,19 +242,25 @@ def run_search(frame: pd.DataFrame, *, symbol: str = "", interval: str = "",
     else:
         matrix = np.zeros((len(frame), 0), dtype=bool)
     trials: list[dict] = []
+    reselection: dict = {}
     for horizon in horizons:
         if horizon["bars"] is None:
             for definition in definitions:
                 for side in ("long", "short"):
                     trials.append(_skip(definition, side, horizon))
             continue
-        _evaluate_horizon(
+        reselection[horizon["label"]] = _evaluate_horizon(
             trials, definitions, matrix, close, open_, horizon, cost,
+            fdr_alpha=fdr_alpha,
         )
     tested_idx = [i for i, t in enumerate(trials) if t.get("p_value") is not None]
     p = np.array([trials[i]["p_value"] for i in tested_idx], dtype=float)
     q = benjamini_hochberg_q(p)
     n_tested = int(len(tested_idx))
+    var_sr = trial_sharpe_variance([
+        trials[i].get("train_sharpe") for i in tested_idx
+        if int(trials[i].get("train_trades") or 0) >= 2
+    ])
     for local, i in enumerate(tested_idx):
         trials[i]["q_value"] = float(q[local]) if np.isfinite(q[local]) else None
         trials[i]["bh_reject"] = bool(np.isfinite(q[local]) and q[local] <= fdr_alpha)
@@ -247,7 +268,10 @@ def run_search(frame: pd.DataFrame, *, symbol: str = "", interval: str = "",
         sharpe = float(trials[i].get("train_sharpe") or 0.0)
         trades = int(trials[i].get("train_trades") or 0)
         trials[i]["dsr"] = float(deflated_sharpe_ratio(
-            sharpe=sharpe, n_obs=max(3, trades), n_trials=max(2, n_tested)))
+            sharpe=sharpe, n_obs=trades, n_trials=max(2, n_tested),
+            skew=float(trials[i].get("train_skew") or 0.0),
+            kurtosis=float(trials[i].get("train_kurtosis") or 3.0),
+            variance_of_sharpe=var_sr))
         trials[i]["selected"] = _passes(trials[i])
         trials[i]["status"] = "passed_screen" if trials[i]["selected"] else "failed_screen"
         trials[i]["reason"] = explain_trial(trials[i])
@@ -261,6 +285,8 @@ def run_search(frame: pd.DataFrame, *, symbol: str = "", interval: str = "",
     ) if permutations and n_tested else {"permutations": 0, "mean_fdr_passes": None}
     for trial in trials:
         trial.pop("train_sharpe", None)
+        trial.pop("train_skew", None)
+        trial.pop("train_kurtosis", None)
     top = rank_top(trials, k=10)
     selected = [t for t in trials if t.get("selected")]
     return {
@@ -274,6 +300,8 @@ def run_search(frame: pd.DataFrame, *, symbol: str = "", interval: str = "",
         "n_selected": len(selected),
         "n_trials": n_tested,
         "shuffled_label_baseline": shuffled,
+        "dsr_trial_sharpe_variance": var_sr,
+        "walk_forward_reselection": reselection,
         "unavailable_atoms": _unavailable(frame),
         "trials": trials,
         "top": top,
@@ -297,7 +325,8 @@ def _passes(trial: dict) -> bool:
     )
 
 
-def _evaluate_horizon(trials, definitions, matrix, close, open_, horizon, cost):
+def _evaluate_horizon(trials, definitions, matrix, close, open_, horizon, cost,
+                      *, fdr_alpha: float = FDR_ALPHA) -> dict:
     bars = int(horizon["bars"])
     n = len(close)
     fwd = np.full(n, np.nan)
@@ -320,7 +349,13 @@ def _evaluate_horizon(trials, definitions, matrix, close, open_, horizon, cost):
         "holdout": _screen(matrix, fwd, split.holdout[0], split.holdout[1], bars),
     }
     pre_end = split.holdout[0] if split.holdout else n
-    folds = _fold_ranges(pre_end, bars)
+    fold_pairs = _fold_ranges(pre_end, bars)
+    folds = [test for _train, test in fold_pairs]
+    reselection = _walk_forward_reselection(
+        matrix, fwd, open_, close, pre_end, bars, cost, alpha=fdr_alpha)
+    for fold in reselection["folds"]:
+        if fold["selected"] is not None:
+            fold["selected"]["expression"] = definitions[fold["selected"]["column"]]["expression"]
     for col, definition in enumerate(definitions):
         mask = matrix[:, col]
         wf = _walk_forward_fraction(mask, open_, close, folds, bars, cost)
@@ -341,7 +376,9 @@ def _evaluate_horizon(trials, definitions, matrix, close, open_, horizon, cost):
                 "status": status,
                 "p_value": p_value,
                 "train_t": t_stat,
-                "train_sharpe": train_m["sharpe"],
+                "train_sharpe": train_m["sharpe_per_trade"],
+                "train_skew": train_m["skew"],
+                "train_kurtosis": train_m["kurtosis"],
                 "train_trades": train_m["trades"],
                 "train_expectancy": train_m["expectancy"],
                 "validation_trades": val_m["trades"],
@@ -358,12 +395,14 @@ def _evaluate_horizon(trials, definitions, matrix, close, open_, horizon, cost):
                 "holdout_max_drawdown": ho_m["max_drawdown"],
                 "walk_forward_fraction": wf if sign > 0 else _walk_forward_fraction(
                     mask, open_, close, folds, bars, cost, sign=-1),
+                "walk_forward_folds": len(folds),
                 "bh_reject": False,
                 "q_value": None,
                 "dsr": None,
                 "selected": False,
                 "n_trials": None,
             })
+    return reselection
 
 
 def _side_p(screen, col, sign):
@@ -485,6 +524,7 @@ def _summarize(pnls, rets) -> dict:
     sharpe = 0.0
     if r.size > 1 and float(r.std(ddof=1)) > 0:
         sharpe = float(r.mean() / r.std(ddof=1) * math.sqrt(r.size))
+    moments = sharpe_moments(r)
     return {
         "trades": int(x.size),
         "expectancy": float(x.mean()),
@@ -492,25 +532,86 @@ def _summarize(pnls, rets) -> dict:
         "win_rate": float((x > 0).mean()),
         "max_drawdown": dd,
         "sharpe": sharpe,
+        "sharpe_per_trade": moments["sharpe"],
+        "skew": moments["skew"],
+        "kurtosis": moments["kurtosis"],
     }
 
 
 def _empty_metrics():
     return {"trades": 0, "expectancy": None, "profit_factor": None,
-            "win_rate": None, "max_drawdown": None, "sharpe": 0.0}
+            "win_rate": None, "max_drawdown": None, "sharpe": 0.0,
+            "sharpe_per_trade": 0.0, "skew": 0.0, "kurtosis": 3.0}
 
 
-def _fold_ranges(n: int, bars: int) -> list[tuple[int, int]]:
+def _fold_sizes(n: int, bars: int) -> tuple[int, int]:
+    return max(bars * 5, n // 5), max(bars * 2, n // 12)
+
+
+def _fold_ranges(n: int, bars: int) -> list[tuple[tuple[int, int], tuple[int, int]]]:
+    """Every anchored walk-forward (train, test) fold of the first ``n`` bars.
+
+    Training windows expand from bar 0. Test windows tile the sample after the
+    first training window through ``n`` (a shorter last window is kept when it
+    has at least ``2 * bars`` bars), separated from training by a ``bars``
+    embargo. No fold is dropped.
+    """
     if n < bars * 8:
         return []
-    train_size = max(bars * 5, n // 5)
-    test_size = max(bars * 2, n // 12)
+    train_size, test_size = _fold_sizes(n, bars)
     try:
-        folds = list(walk_forward_folds(
-            n, train_size=train_size, test_size=test_size, embargo=bars))
+        return list(walk_forward_folds(
+            n, train_size=train_size, test_size=test_size, embargo=bars,
+            anchored=True, include_partial=True, min_test_size=bars * 2))
     except ValueError:
         return []
-    return [test for _train, test in folds[:6]]
+
+
+def _walk_forward_reselection(matrix, fwd, open_, close, n, bars, cost, *, alpha):
+    """Anchored walk-forward that re-runs the selection in every fold.
+
+    On each fold's training window every condition is screened long and short
+    (Welch t-test), Benjamini-Hochberg is applied across all of them, and the
+    strongest survivor is picked. That pick is then traded on the next test
+    window and its net expectancy is the fold score. A fold whose training
+    window yields no survivor is counted as a fold with no selection.
+    """
+    if n < bars * 8 or matrix.size == 0:
+        return {"n_folds": 0, "n_reselections": 0, "n_selections_made": 0,
+                "n_scored": 0, "positive_fraction": 0.0, "mean_oos_score": None,
+                "covers_through": 0, "anchored": True, "folds": []}
+    train_size, test_size = _fold_sizes(n, bars)
+    k = matrix.shape[1]
+
+    def select(train_range):
+        start, end = train_range
+        screen = _screen(matrix, fwd, start, end, bars)
+        if screen is None:
+            return None
+        p = np.concatenate([screen["p_long"], screen["p_short"]])
+        q = benjamini_hochberg_q(p)
+        t_stat = np.concatenate([screen["t"], -screen["t"]])
+        ok = np.isfinite(q) & (q <= alpha)
+        if not ok.any():
+            return None
+        pick = int(np.flatnonzero(ok)[np.argmax(t_stat[ok])])
+        return (pick % k, 1 if pick < k else -1)
+
+    def evaluate(choice, test_range):
+        col, sign = choice
+        stats = _trades(matrix[:, col], sign, open_, close,
+                        test_range[0], test_range[1], bars, cost)
+        return stats["expectancy"] if stats["trades"] else None
+
+    out = walk_forward_reselect(
+        n, select=select, evaluate=evaluate, train_size=train_size,
+        test_size=test_size, embargo=bars, anchored=True,
+        include_partial=True, min_test_size=bars * 2)
+    for fold in out["folds"]:
+        if fold["selected"] is not None:
+            col, sign = fold["selected"]
+            fold["selected"] = {"column": int(col), "side": "long" if sign > 0 else "short"}
+    return out
 
 
 def _walk_forward_fraction(mask, open_, close, folds, bars, cost, sign=1) -> float:
