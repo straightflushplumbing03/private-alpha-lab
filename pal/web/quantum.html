@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>PAL Quantum — Edge Discovery</title>
+<link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <h1>PAL QUANTUM</h1>
+    <span class="tag">RESEARCH ONLY</span>
+    <span class="sub">edge discovery · paper evaluation · no live orders</span>
+  </div>
+  <div class="right">
+    <a href="/">Lab</a>
+    <span class="pill" id="status-conn">connecting…</span>
+    <button class="secondary" id="logout" style="width:auto">Sign out</button>
+  </div>
+</header>
+<main>
+  <div class="notice info">
+    This page reads stored discovery trials. It does not invent live prices.
+    A finished 60 or 90 trading-day paper window is an evaluation milestone.
+    It is not validation and it is not a promotion. No order can be sent from here.
+  </div>
+
+  <div class="card" style="margin-bottom:16px">
+    <h2>Ten strongest in-sample discoveries, including failures</h2>
+    <p class="small muted" id="top-note">Loading stored trials.</p>
+    <div id="top-meta" class="small"></div>
+    <div id="top-table"></div>
+  </div>
+
+  <div class="grid cols-2" style="margin-bottom:16px">
+    <div class="card">
+      <h2>Why a row passed or failed</h2>
+      <div id="reasons"></div>
+    </div>
+    <div class="card">
+      <h2>Forward paper window</h2>
+      <p class="small muted">60 sessions is the first mark. 90 sessions completes the window. Neither mark validates the trial.</p>
+      <div id="lifecycle"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Data limits</h2>
+    <p class="small" id="limits"></p>
+  </div>
+</main>
+<script src="/assets/quantum.js"></script>
+</body>
+</html>

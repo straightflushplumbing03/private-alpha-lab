@@ -467,10 +467,91 @@ def create_app(db: Database, settings: Settings) -> Flask:
                                  "reproducible futures P&L. Verify against the "
                                  "exchange rulebook before relying on them.")})
 
+    # -- PAL Quantum / edge discovery ------------------------------------
+    @app.get("/api/quantum")
+    @require_auth
+    def quantum_snapshot():
+        from pal.quantum.service import QuantumService
+        return jsonify(QuantumService(db).snapshot())
+
+    @app.get("/api/quantum/top")
+    @require_auth
+    def quantum_top():
+        from pal.quantum.service import QuantumService
+        return jsonify(QuantumService(db).top(
+            search_id=request.args.get("search_id")))
+
+    @app.post("/api/quantum/discover")
+    @require_auth
+    @require_write
+    def quantum_discover():
+        from pal.quantum.service import QuantumService
+        body = request.get_json(silent=True) or {}
+        if not body.get("dataset_id"):
+            return jsonify({"error": "dataset_id is required"}), 400
+        out = QuantumService(db).discover(
+            int(body["dataset_id"]),
+            permutations=int(body.get("permutations", 2)),
+            max_hypotheses=body.get("max_hypotheses"),
+        )
+        if not out.get("ok", True) or out.get("error"):
+            return jsonify(out), 400
+        return jsonify(out)
+
+    @app.post("/api/quantum/paper")
+    @require_auth
+    @require_write
+    def quantum_paper():
+        """Replay one stored discovery on historical bars. Simulation only."""
+        from pal.quantum.discover import evaluate_saved
+        from pal.quantum.service import QuantumService, _parse_key
+        body = request.get_json(silent=True) or {}
+        if not body.get("dataset_id") or not body.get("hypothesis_key"):
+            return jsonify({"error": "dataset_id and hypothesis_key are required"}), 400
+        svc = QuantumService(db)
+        parsed = _parse_key(str(body["hypothesis_key"]))
+        stored = db.query_one(
+            "SELECT horizon_bars FROM quantum_trials WHERE hypothesis_key=? "
+            "ORDER BY id DESC LIMIT 1",
+            (body["hypothesis_key"],),
+        )
+        if parsed is None or stored is None or not stored["horizon_bars"]:
+            return jsonify({"error": "unknown discovery hypothesis"}), 400
+        frame = svc.data.load_frame(int(body["dataset_id"]))
+        if frame is None or frame.empty:
+            return jsonify({"error": "dataset is empty"}), 400
+        stats = evaluate_saved(
+            frame, parsed["expression"], parsed["side"], int(stored["horizon_bars"]))
+        return jsonify({
+            "live_trading": False,
+            "simulated": True,
+            "mode": "historical_replay",
+            "hypothesis_key": body["hypothesis_key"],
+            **stats,
+        })
+
+    @app.get("/api/quantum/lifecycle")
+    @require_auth
+    def quantum_lifecycle():
+        from pal.quantum.service import QuantumService
+        return jsonify({
+            "live_trading": False,
+            "window_completion_validates": False,
+            "rows": QuantumService(db).book.list_rows(),
+        })
+
     # -- UI --------------------------------------------------------------
     @app.get("/")
     def index():
         return send_from_directory(str(static_dir), "index.html")
+
+    @app.get("/quantum")
+    def quantum_page():
+        return send_from_directory(str(static_dir), "quantum.html")
+
+    @app.get("/qqq")
+    def qqq_page():
+        return send_from_directory(str(static_dir), "quantum.html")
 
     @app.get("/login")
     def login_page():

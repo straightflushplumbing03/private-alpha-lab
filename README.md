@@ -26,6 +26,7 @@ measures, and **paper-trades** the survivors.
 | 8. Security, auth, backups, logging | working | `pal/security/`, `pal/db/`, `pal/logging_setup.py` |
 | 9. US equities scanner | working | `pal/scanner/` |
 | 10. LDMS master strategy (3 families, scoring, risk, journal) | working | `pal/ldms/` (see [`docs/LDMS.md`](docs/LDMS.md)) |
+| 11. PAL Quantum edge discovery, FDR/DSR, forward paper window | working | `pal/quantum/` (see [`docs/PAL_QUANTUM.md`](docs/PAL_QUANTUM.md)) |
 
 Every experiment is stored, including ones that produced no trades or lost
 money. Nothing is deleted, and in-sample results are never presented as
