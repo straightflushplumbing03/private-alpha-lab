@@ -118,6 +118,55 @@ def test_midnight_utc_bar_is_the_daily_session_not_the_previous_evening():
     assert bool(row["is_daily"]) is True
 
 
+def test_monday_open_2026_11_16_is_premarket_then_regular_on_the_new_york_clock():
+    """2026-11-16 is a full cash session in EST (UTC-5), not a holiday."""
+    rows = [
+        bar("2026-11-15", 10, 0, 1, 1),  # Sunday
+        bar("2026-11-16", 3, 59, 1, 1),
+        bar("2026-11-16", 4, 0, 1, 1),
+        bar("2026-11-16", 9, 29, 1, 1),
+        bar("2026-11-16", 9, 30, 1, 1),
+        bar("2026-11-16", 15, 59, 1, 1),
+        bar("2026-11-16", 16, 0, 1, 1),
+    ]
+    phases = list(annotate(frame_from(rows))["phase"])
+    assert phases == [
+        "closed", "closed", "premarket", "premarket", "regular", "regular", "afterhours",
+    ]
+    # 09:30 ET is 14:30 UTC on this date.
+    assert et("2026-11-16", 9, 30) == "2026-11-16T14:30:00Z"
+    assert et("2026-11-16", 4, 0) == "2026-11-16T09:00:00Z"
+
+
+def test_early_close_ends_the_regular_session_at_1300_new_york():
+    rows = [
+        bar("2026-11-27", 12, 59, 1, 1),
+        bar("2026-11-27", 13, 0, 1, 1),
+        bar("2026-11-27", 16, 30, 1, 1),
+        bar("2026-11-27", 17, 0, 1, 1),
+    ]
+    phases = list(annotate(frame_from(rows))["phase"])
+    assert phases == ["regular", "afterhours", "afterhours", "closed"]
+
+
+def test_scan_names_unset_optional_credentials(monkeypatch):
+    monkeypatch.delenv("ALPACA_API_KEY_ID", raising=False)
+    monkeypatch.delenv("ALPACA_API_SECRET_KEY", raising=False)
+    monkeypatch.delenv("FINNHUB_API_KEY", raising=False)
+    result = ScannerEngine().scan(frames={"ABCD": frame_from([
+        bar("2026-11-16", 8, 15, 1.2, 1000),
+    ])})
+    assert result.missing_credentials == [
+        "ALPACA_API_KEY_ID", "ALPACA_API_SECRET_KEY", "FINNHUB_API_KEY",
+    ]
+    payload = result.to_dict()
+    assert payload["live_trading"] is False
+    assert payload["clock"]["timezone"] == "America/New_York"
+    assert payload["clock"]["live_trading"] is False
+    blob = json.dumps(payload)
+    assert "ALPACA_API_SECRET_KEY" in blob
+
+
 def test_weekends_and_holidays_are_closed():
     rows = [
         bar("2024-06-08", 10, 0, 1, 1),  # Saturday

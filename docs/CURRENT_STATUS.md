@@ -262,7 +262,7 @@ to **fail** on the pre-fix code and **pass** after. Suite: 238 → **240 passing
 - Paper trading is simulation only; forward records are labelled
   *"hypothetical — forward observation, not a real trade"*.
 - No paid data is enabled; budget is $0.
-- The plumbing repositories/infrastructure were not touched.
+- No other project was read, imported, configured, or deployed from this repository.
 
 ---
 

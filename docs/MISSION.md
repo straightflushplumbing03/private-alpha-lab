@@ -53,7 +53,7 @@ From `docs/NEXT_PHASE_ROADMAP.md`:
 - Branch and pull request only. The owner reviews and merges.
 - No live order routing, and no paid data or service without explicit owner
   approval.
-- Do not touch the plumbing repositories or their infrastructure.
+- This repository stays standalone. Do not import code, configuration, credentials, or infrastructure from any other project.
 
 ## Owner decisions (2026-11-15)
 

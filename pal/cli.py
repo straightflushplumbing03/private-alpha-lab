@@ -237,8 +237,37 @@ def cmd_ldms(args) -> int:
     return 0
 
 
+def _print_scan_context(out: dict) -> None:
+    """Print the cash-session clock and any unset optional data credentials."""
+    clock = out.get("clock") or {}
+    if clock:
+        close = clock.get("regular_close_et") or "closed"
+        print(
+            f"clock {clock.get('now_et')} {clock.get('timezone')} "
+            f"phase={clock.get('phase')} "
+            f"regular {clock.get('regular_open_et')}-{close} ET"
+        )
+    missing = out.get("missing_credentials") or []
+    if missing:
+        print("optional credentials unset: " + ", ".join(missing))
+    else:
+        print("optional market-data credentials: set")
+    print("live_trading: false")
+    if out.get("results"):
+        snap = out["results"][0].get("snapshot") or {}
+        data_date = snap.get("trade_date")
+        clock_date = clock.get("trade_date")
+        if data_date and clock_date and data_date != clock_date:
+            symbol = out["results"][0].get("symbol")
+            print(
+                f"stored bars for {symbol} end on {data_date} "
+                f"({snap.get('phase')}); cash clock trade date is {clock_date}"
+            )
+
+
 def cmd_scan(args) -> int:
     """Rank stored equities. Research only: this command does not place orders."""
+    from datetime import datetime, timezone
     from pathlib import Path
 
     from pal.scanner import ScannerConfig
@@ -260,11 +289,14 @@ def cmd_scan(args) -> int:
     symbols = None
     if args.symbols:
         symbols = [part.strip() for part in args.symbols.split(",") if part.strip()]
+    as_of = args.as_of
+    if isinstance(as_of, str) and as_of.strip().lower() == "now":
+        as_of = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     out = svc.scan_market(
         config=config,
         symbols=symbols,
         dataset_ids=args.dataset,
-        as_of=args.as_of,
+        as_of=as_of,
         universe_as_of=args.universe_as_of,
         save=bool(args.save),
         preset=args.preset,
@@ -272,6 +304,7 @@ def cmd_scan(args) -> int:
     if args.json:
         print(json.dumps(out, indent=2))
         return 0
+    _print_scan_context(out)
     print(out["universe_note"])
     saved = f"  saved {out['scan_id']}" if out.get("scan_id") else ""
     print(f"scanned {out['n_symbols']} symbols; eligible {out['n_eligible']}; "
@@ -283,6 +316,53 @@ def cmd_scan(args) -> int:
         missing = ",".join(row.get("missing_inputs") or []) or "-"
         print(f"{row['rank']:3d}  {row['score']:8.2f}  {row['symbol']:<8}  "
               f"{flag:<18}  {missing}")
+    return 0
+
+
+def cmd_session(args) -> int:
+    """Print the America/New_York cash-session phase. Does not fetch or trade."""
+    from pal.data.sessions import market_clock
+
+    clock = market_clock(args.at)
+    if args.json:
+        print(json.dumps(clock, indent=2))
+        return 0
+    close = clock["regular_close_et"] or "closed"
+    print(
+        f"{clock['now_et']} {clock['timezone']} phase={clock['phase']} "
+        f"trade_date={clock['trade_date']} "
+        f"premarket={clock['premarket_open_et']}-09:30 ET "
+        f"regular={clock['regular_open_et']}-{close} ET"
+    )
+    if clock["phase"] == "premarket":
+        print(f"premarket is open; the regular session opens at {clock['regular_open_et']} ET")
+    elif clock["phase"] == "regular":
+        print(f"regular session is open until {clock['regular_close_et']} ET")
+    elif clock["phase"] == "afterhours":
+        print(f"after-hours is open until {clock['afterhours_close_et']} ET")
+    else:
+        print("the cash session is closed")
+    print("live_trading: false")
+    return 0
+
+
+def cmd_sources(args) -> int:
+    """Name any unset market-data credentials. Does not print secret values."""
+    from pal.data.source_status import credential_report
+
+    report = credential_report()
+    if args.json:
+        print(json.dumps(report, indent=2))
+        return 0
+    print("live_trading: false")
+    print("brokerage key required: no")
+    print("paper orders: simulated")
+    blocking = report["blocking_credentials"]
+    print("blocking credentials: " + (", ".join(blocking) if blocking else "none"))
+    missing = report["optional_missing"]
+    print("optional credentials unset: " + (", ".join(missing) if missing else "none"))
+    for row in report["sources"]:
+        print(f"  {row['source']}: {row['state']} - {row['note']}")
     return 0
 
 
@@ -756,7 +836,7 @@ def build_parser() -> argparse.ArgumentParser:
     sc.add_argument("--dataset", action="append", type=int,
                     help="dataset id to include (repeatable)")
     sc.add_argument("--as-of", dest="as_of",
-                    help="UTC timestamp; bars after this are ignored")
+                    help="UTC timestamp, or 'now'; bars after this are ignored")
     sc.add_argument("--universe-as-of", dest="universe_as_of",
                     help="restrict to point-in-time universe members on this date")
     sc.add_argument("--config", help="JSON file of scanner config overrides")
@@ -767,6 +847,22 @@ def build_parser() -> argparse.ArgumentParser:
     sc.add_argument("--json", action="store_true", help="print the full result as JSON")
     sc.add_argument("--top", type=int, default=50, help="rows to print in the text report")
     sc.set_defaults(func=cmd_scan)
+
+    sess = sub.add_parser(
+        "session",
+        help="print the America/New_York cash-session phase (premarket, open, closed)",
+    )
+    sess.add_argument("--at", default=None,
+                      help="timestamp to classify (default: current time; naive is UTC)")
+    sess.add_argument("--json", action="store_true")
+    sess.set_defaults(func=cmd_session)
+
+    src = sub.add_parser(
+        "sources",
+        help="report market-data credentials (names only; no secret values)",
+    )
+    src.add_argument("--json", action="store_true")
+    src.set_defaults(func=cmd_sources)
 
     sh = sub.add_parser("scan-history", help="list saved scanner runs (append-only)")
     sh.add_argument("--limit", type=int, default=25)

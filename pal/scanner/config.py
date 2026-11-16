@@ -624,6 +624,17 @@ def _mapping_from_env(env: Mapping[str, str]) -> dict[str, Any]:
     return mapping
 
 
+def scan_env_names() -> tuple[str, ...]:
+    """Every ``PAL_SCAN_*`` variable :meth:`ScannerConfig.from_env` reads."""
+    names = ["PAL_SCAN_STRICT_MISSING"]
+    for section, prefix in _ENV_PREFIX.items():
+        for suffix in ("ENABLED", "MODE", "WEIGHT", "MISSING", "SCORE_MODE"):
+            names.append(f"PAL_SCAN_{prefix}_{suffix}")
+        for name, _field, _kind in _ENV_FIELDS.get(section, ()):
+            names.append(name)
+    return tuple(names)
+
+
 def _assert_dataclass() -> None:
     # Imported so a typo that drops the dataclass decorator fails at import.
     if not is_dataclass(ScannerConfig):

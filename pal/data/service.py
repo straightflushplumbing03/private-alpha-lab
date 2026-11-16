@@ -327,15 +327,24 @@ class MarketDataService:
                      "intraday, optional float/premarket). Unofficial, no SLA; "
                      "private research use only. Install with `pip install yfinance`."),
         })
+        from pal.data.source_status import credential_report
+
+        reported = {row["source"]: row for row in credential_report()["sources"]}
+        alpaca = reported["alpaca"]
         status.append({
             "source": "alpaca",
             "available": http_ok and alpaca_configured(),
             "requires_credentials": True,
-            "note": (
-                "Free IEX quotes, trades, minute bars, and snapshots "
-                "(data.alpaca.markets). Off unless both Alpaca keys are set. "
-                "Not a trading connection."
-            ),
+            "missing_credentials": list(alpaca["missing_credentials"]),
+            "note": alpaca["note"],
+        })
+        finnhub = reported["finnhub_free"]
+        status.append({
+            "source": "finnhub_free",
+            "available": http_ok and not finnhub["missing_credentials"],
+            "requires_credentials": True,
+            "missing_credentials": list(finnhub["missing_credentials"]),
+            "note": finnhub["note"],
         })
         return status
 

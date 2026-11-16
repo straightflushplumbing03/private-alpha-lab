@@ -317,6 +317,62 @@ def futures_windows(start: str, end: str) -> list[tuple[str, str]]:
     return _futures_windows_fallback(start, end)
 
 
+def _hhmm(minute: int) -> str:
+    return f"{minute // 60:02d}:{minute % 60:02d}"
+
+
+def market_clock(now=None) -> dict:
+    """Classify one instant on the America/New_York cash clock.
+
+    ``now`` omitted means the current time. A naive timestamp is UTC, the same
+    convention stored bars use. The regular close follows the exchange calendar,
+    including 13:00 early closes. Weekends and full holidays are closed.
+    """
+    if now is None:
+        ts = pd.Timestamp.now(tz="UTC")
+    else:
+        ts = pd.Timestamp(now)
+        if ts.tzinfo is None:
+            ts = ts.tz_localize("UTC")
+        else:
+            ts = ts.tz_convert("UTC")
+    et = ts.tz_convert(ET)
+    day = et.date()
+    minute = int(et.hour) * 60 + int(et.minute)
+    weekend = day.weekday() >= 5
+    holiday = (not weekend) and is_us_market_holiday(day)
+    session_day = not weekend and not holiday
+    close_min = rth_close_minute(day) if session_day else REGULAR_CLOSE
+    after_end = EARLY_AFTERHOURS_CLOSE if close_min <= EARLY_CLOSE else AFTERHOURS_CLOSE
+    if not session_day:
+        phase = "closed"
+    elif PREMARKET_OPEN <= minute < REGULAR_OPEN:
+        phase = "premarket"
+    elif REGULAR_OPEN <= minute < close_min:
+        phase = "regular"
+    elif close_min <= minute < after_end:
+        phase = "afterhours"
+    else:
+        phase = "closed"
+    return {
+        "timezone": ET,
+        "now_utc": _fmt(ts),
+        "now_et": et.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "trade_date": day.isoformat(),
+        "phase": phase,
+        "weekend": weekend,
+        "holiday": holiday,
+        "early_close": bool(session_day and close_min <= EARLY_CLOSE),
+        "premarket_open_et": _hhmm(PREMARKET_OPEN),
+        "regular_open_et": _hhmm(REGULAR_OPEN),
+        "regular_close_et": _hhmm(close_min) if session_day else None,
+        "afterhours_close_et": _hhmm(after_end) if session_day else None,
+        "regular_open_utc": _fmt(_at(day, REGULAR_OPEN)) if session_day else None,
+        "regular_close_utc": _fmt(_at(day, close_min)) if session_day else None,
+        "live_trading": False,
+    }
+
+
 def named_windows(name: str, start: str, end: str) -> list[tuple[str, str]] | None:
     """UTC windows for a known session name, or None if ``name`` is unknown."""
     if name in {"equity_regular", "equity_premarket", "equity_afterhours"}:

@@ -44,6 +44,9 @@ LIMITATIONS = (
     "The opening-range signal is the first N minutes of the regular session. "
     "pal.features.opening_range_breakout is a running session-high flag and "
     "is not this signal.",
+    "Alpaca IEX quotes and Finnhub share counts run only when their credentials "
+    "are set. A scan names any of those variables that are unset and continues. "
+    "No brokerage credential is read.",
 )
 
 
@@ -90,6 +93,8 @@ class ScanResult:
     status: str = "ok"
     limitations: tuple[str, ...] = field(default=LIMITATIONS)
     scanner_version: str = SCANNER_VERSION
+    clock: dict = field(default_factory=dict)
+    missing_credentials: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -102,6 +107,9 @@ class ScanResult:
             "n_degraded": self.n_degraded,
             "universe_note": self.universe_note,
             "limitations": list(self.limitations),
+            "clock": self.clock,
+            "missing_credentials": list(self.missing_credentials),
+            "live_trading": False,
             "config": self.config,
             "results": [r.to_dict() for r in self.results],
         }
@@ -150,6 +158,10 @@ class ScannerEngine:
         for index, row in enumerate(results, start=1):
             row.rank = index
         n_degraded = sum(1 for row in results if row.degraded)
+        from pal.data.sessions import market_clock
+        from pal.data.source_status import credential_report
+
+        report = credential_report()
         return ScanResult(
             results=results,
             config=self.config.to_dict(),
@@ -160,6 +172,8 @@ class ScannerEngine:
             n_eligible=sum(1 for row in results if row.eligible),
             n_degraded=n_degraded,
             status="degraded" if n_degraded else "ok",
+            clock=market_clock(),
+            missing_credentials=list(report["optional_missing"]),
         )
 
     def _evaluate(self, symbol: str, payload: dict, as_of: pd.Timestamp | None
