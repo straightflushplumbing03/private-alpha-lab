@@ -9,6 +9,7 @@ were fixed before this run. This script does not lower them.
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 import time
@@ -35,7 +36,7 @@ from pal.backtest.selection import (  # noqa: E402
     monte_carlo_trades,
     sortino_ratio,
 )
-from pal.backtest.validation import chronological_split  # noqa: E402
+from pal.backtest.validation import chronological_split, trial_sharpe_variance  # noqa: E402
 from pal.config import assert_research_only, load_settings  # noqa: E402
 from pal.data.futures import point_value  # noqa: E402
 from pal.db import Database  # noqa: E402
@@ -391,11 +392,19 @@ def _analyze(svc: ResearchService, store: ExperimentStore, datasets: list[dict])
         row["search_pbo"] = (pbo_by_symbol_kind.get(key) or {}).get("pbo")
 
     global_trials = len(ranked_rows)
+
+    def _per_trade_sharpe(row):
+        # ``is.sharpe`` is mean/std * sqrt(trades); the DSR needs per-trade units.
+        trades = int(row["is"].get("trades") or 0)
+        return float(row["is"].get("sharpe") or 0.0) / math.sqrt(max(1, trades))
+
+    global_var_sr = trial_sharpe_variance(
+        [_per_trade_sharpe(r) for r in ranked_rows if int(r["is"].get("trades") or 0) >= 2])
     for row in ranked_rows:
-        sharpe = row["is"].get("sharpe") or 0.0
         n_obs = row["is"].get("trades") or 0
         row["dsr_global"] = deflated_for_search(
-            sharpe=float(sharpe), n_obs=int(n_obs), n_trials=max(2, global_trials))
+            sharpe=_per_trade_sharpe(row), n_obs=int(n_obs),
+            n_trials=max(2, global_trials), variance_of_sharpe=global_var_sr)
 
     # Promotion across symbols, using the pre-registered rule.
     by_strategy: dict[str, list[dict]] = {}
