@@ -282,7 +282,18 @@ def _apply_premarket(snap: SymbolSnapshot, ann: pd.DataFrame) -> None:
     today = ann.loc[ann["trade_date"] == snap.trade_date]
     premarket = today.loc[today["phase"] == "premarket"]
     if len(premarket):
-        snap.premarket_volume = float(premarket["volume"].fillna(0).sum())
+        total = float(premarket["volume"].fillna(0).sum())
+        if total <= 0:
+            # Yahoo reports volume 0 on every extended-hours bar. A premarket
+            # with prices but zero volume is "not reported", not "no shares".
+            snap.premarket_volume = None
+            snap.premarket_volume_source = "unavailable"
+            snap.warnings.append(
+                f"{len(premarket)} premarket bar(s) all report volume 0; the "
+                "source does not report premarket volume, so it is unavailable"
+            )
+            return
+        snap.premarket_volume = total
         snap.premarket_volume_source = "bars"
         return
     if "premarket_volume" not in today.columns:
@@ -402,14 +413,22 @@ def _prior_regular_close(ann: pd.DataFrame, trade_date: str | None
                          ) -> tuple[float | None, str | None]:
     if trade_date is None:
         return None, None
-    dates = sorted({d for d in ann["trade_date"].dropna().unique() if d < trade_date})
-    if not dates:
+    # Official close only: the last regular-session bar of the most recent
+    # prior date that HAS regular-session bars. Extended-hours bars (e.g. a
+    # Yahoo 19:00 ET bar stamped 00:00 UTC on the next calendar day) are
+    # never used as the prior close.
+    prior = ann.loc[(ann["trade_date"] < trade_date) & (ann["phase"] == "regular")]
+    if prior.empty:
         return None, None
-    day = dates[-1]
-    chunk = ann.loc[ann["trade_date"] == day]
-    regular = chunk.loc[chunk["phase"] == "regular"]
-    use = regular if len(regular) else chunk
-    close = _finite(use.iloc[-1]["close"])
+    day = sorted(prior["trade_date"].dropna().unique())[-1]
+    regular = prior.loc[prior["trade_date"] == day]
+    # Prefer the official daily close (closing auction) when the caller
+    # supplies it; the last 1-minute bar can differ from the auction print.
+    if "official_close" in regular.columns:
+        official = pd.to_numeric(regular["official_close"], errors="coerce").dropna()
+        if not official.empty and _finite(official.iloc[-1]):
+            return _finite(official.iloc[-1]), str(day)
+    close = _finite(regular.iloc[-1]["close"])
     return close, str(day)
 
 

@@ -62,6 +62,11 @@ def annotate(frame: pd.DataFrame) -> pd.DataFrame:
         & (ts.dt.second == 0)
         & (ts.dt.microsecond == 0)
     )
+    # An intraday frame (any bar off 00:00 UTC) has no daily rows: a Yahoo
+    # 1-minute bar at 19:00/20:00 ET lands on 00:00 UTC and must stay an
+    # extended-hours bar, not become the "daily close" of the next date.
+    if bool((ts.notna() & ~is_daily).any()):
+        is_daily = is_daily & False
     minute = (et.dt.hour * 60 + et.dt.minute).fillna(-1).astype(int)
     trade_date = et.dt.strftime("%Y-%m-%d")
     trade_date = trade_date.mask(is_daily, ts.dt.strftime("%Y-%m-%d"))
