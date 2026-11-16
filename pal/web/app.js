@@ -382,8 +382,12 @@ async function loadAll() {
 
 async function loadStrategies() {
   const s = await api('/api/strategies');
-  $('pt-strategy').innerHTML = s.strategies.map(x =>
-    `<option value="${esc(x.key)}">${esc(x.key)}</option>`).join('');
+  $('pt-strategy').innerHTML = s.strategies.map(x => {
+    const note = x.role === 'research_hypothesis'
+      ? ' (research hypothesis, not validated)'
+      : (x.role === 'replication' ? ' (replication of a prior candidate, not a new edge)' : '');
+    return `<option value="${esc(x.key)}">${esc(x.key)}${esc(note)}</option>`;
+  }).join('');
   const ldms = s.strategies.filter(x => String(x.key).startsWith('ldms_'));
   const sel = $('lp-strategy');
   if (sel) sel.innerHTML = ldms.map(x =>

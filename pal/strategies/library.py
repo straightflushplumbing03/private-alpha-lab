@@ -369,3 +369,21 @@ def by_asset_class(asset_class: str) -> dict[str, StrategySpec]:
 def by_family_prefix(prefix: str) -> dict[str, StrategySpec]:
     """Strategies whose family starts with ``prefix`` (for LDMS families)."""
     return {k: v for k, v in library().items() if v.family.startswith(prefix)}
+
+
+def resolve_strategy(key: str) -> StrategySpec | None:
+    """Library strategy, or one of the pre-specified research hypotheses.
+
+    Research hypotheses are not in the default campaign pool. Naming the key
+    still resolves so a single experiment or a paper replay can run them.
+    """
+    found = library().get(key)
+    if found is not None:
+        return found
+    from pal.strategies.original import original_library
+    found = original_library().get(key)
+    if found is not None:
+        return found
+    from pal.strategies.replication import trend_rs_ma200
+    spec = trend_rs_ma200()
+    return spec if spec.key == key else None

@@ -90,7 +90,8 @@ def cmd_campaign(args) -> int:
     svc = ResearchService(db)
     out = svc.run_campaign(dataset_id=args.dataset,
                            include_generated=not args.no_generated,
-                           quantile=args.quantile)
+                           quantile=args.quantile,
+                           research_set=args.research_set)
     for r in out["results"]:
         if r.get("status") == "failed":
             print(f"{r['strategy_key'][:42]:42s} {'failed':14s} {r.get('error', '')[:60]}")
@@ -772,6 +773,10 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--dataset", type=int, required=True)
     c.add_argument("--quantile", type=float, default=0.8)
     c.add_argument("--no-generated", action="store_true")
+    c.add_argument("--research-set", default=None,
+                   choices=["equity_daily", "equity_intraday", "premarket",
+                            "futures_intraday"],
+                   help="run a pre-specified research set instead of the default library")
     c.set_defaults(func=cmd_campaign)
 
     e = sub.add_parser("experiment", help="run one strategy against a dataset")
