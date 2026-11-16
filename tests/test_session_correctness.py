@@ -46,6 +46,33 @@ def _et(day: str, hour: int, minute: int) -> str:
 
 
 # -- sessions and DST ----------------------------------------------------
+def test_monday_2026_11_16_premarket_and_open_are_eastern_standard_time():
+    """The session before the Monday open, and the open itself, in EST."""
+    from pal.data.sessions import market_clock
+
+    premarket = sessions_for("equity", "equity_premarket", "2026-11-16", "2026-11-16")
+    regular = sessions_for("equity", "equity_regular", "2026-11-16", "2026-11-16")
+    assert premarket == [("2026-11-16T09:00:00Z", "2026-11-16T14:30:00Z")]
+    assert regular == [("2026-11-16T14:30:00Z", "2026-11-16T21:00:00Z")]
+    before = market_clock("2026-11-16T14:29:00Z")
+    opened = market_clock("2026-11-16T14:30:00Z")
+    sunday = market_clock("2026-11-15T15:00:00Z")
+    assert before["phase"] == "premarket"
+    assert before["timezone"] == "America/New_York"
+    assert before["regular_open_et"] == "09:30"
+    assert before["regular_close_et"] == "16:00"
+    assert before["live_trading"] is False
+    assert opened["phase"] == "regular"
+    assert sunday["phase"] == "closed"
+    assert sunday["weekend"] is True
+    early = market_clock("2026-11-27T17:59:00Z")  # 12:59 ET
+    closed = market_clock("2026-11-27T18:00:00Z")  # 13:00 ET
+    assert early["phase"] == "regular"
+    assert early["early_close"] is True
+    assert early["regular_close_et"] == "13:00"
+    assert closed["phase"] == "afterhours"
+
+
 def test_cash_open_and_close_follow_dst_on_both_sides():
     """09:30 and 16:00 New York, not a fixed UTC offset."""
     winter_before = sessions_for("equity", "equity_regular", "2024-03-08", "2024-03-08")

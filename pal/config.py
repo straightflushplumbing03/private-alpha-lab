@@ -152,6 +152,46 @@ def load_settings() -> Settings:
     return Settings()
 
 
+# Every environment variable the application reads, plus ``PORT`` which the
+# production process command uses. ``PAL_CATALYST_LIVE`` only enables an
+# optional networked catalyst probe. There is no live-trading variable.
+SETTINGS_ENV_NAMES = (
+    "PAL_DATA_DIR",
+    "PAL_HOST",
+    "PAL_PORT",
+    "PAL_DEBUG",
+    "PAL_AUTH_REQUIRED",
+    "PAL_SESSION_SECRET",
+    "PAL_SESSION_TTL_SECONDS",
+    "PAL_LOGIN_MAX_ATTEMPTS",
+    "PAL_LOGIN_LOCKOUT_SECONDS",
+    "PAL_SECURE_COOKIES",
+    "PAL_ALLOWED_ORIGINS",
+    "PAL_BOOTSTRAP_EMAIL",
+    "PAL_BOOTSTRAP_PASSWORD",
+    "PAL_BOOTSTRAP_ROLE",
+    "PAL_BOOTSTRAP_RESET",
+    "PAL_DATA_PROVIDER",
+    "PAL_ALLOW_PAID_DATA",
+    "PAL_PAID_DATA_MONTHLY_CAP_USD",
+    "PAL_PAID_DATA_DAILY_CAP_USD",
+    "ALPHA_VANTAGE_API_KEY",
+    "POLYGON_API_KEY",
+    "FINNHUB_API_KEY",
+    "ALPACA_API_KEY_ID",
+    "ALPACA_API_SECRET_KEY",
+    "DATABENTO_API_KEY",
+    "MASSIVE_API_KEY",
+    "PAL_SEC_USER_AGENT",
+    "EDGAR_USER_AGENT",
+    "PAL_CATALYST_FRESHNESS_HOURS",
+    "PAL_CATALYST_LOOKBACK_DAYS",
+    "PAL_CATALYST_LIVE",
+    "PAL_GIT_COMMIT",
+    "PORT",
+)
+
+
 # Broker SDKs that must never be importable in this environment. Live order
 # routing is impossible by construction: there is no order router, no broker
 # client and no configuration switch that can enable one. This guard is a

@@ -36,6 +36,15 @@ off, bound to `127.0.0.1`).
 | `PAL_BOOTSTRAP_PASSWORD` | *(unset)* | first-run account password |
 | `PAL_BOOTSTRAP_ROLE` | `researcher` | role for the bootstrapped account |
 | `PAL_BOOTSTRAP_RESET` | `false` | rotate the bootstrap password on boot |
+| `PAL_SECURE_COOKIES` | `true` | mark the session cookie Secure |
+| `PAL_ALLOWED_ORIGINS` | *(empty)* | extra Origin hosts, comma-separated |
+| `ALPACA_API_KEY_ID` | *(unset)* | optional free IEX market data; not a brokerage key |
+| `ALPACA_API_SECRET_KEY` | *(unset)* | pair for the Alpaca IEX key |
+| `FINNHUB_API_KEY` | *(unset)* | optional free news and share count |
+
+Every variable the process reads is listed in `.env.example`, including the
+`PAL_SCAN_*` scanner thresholds. Leave a scanner variable unset to keep its
+default. Paid-provider keys stay unset; paid adapters are disabled.
 
 ## First run
 
@@ -107,10 +116,41 @@ point `PAL_DATA_DIR` at its mount path:
 With a disk attached, drop `PAL_BOOTSTRAP_PASSWORD` once you have signed in and
 changed it, or leave `PAL_BOOTSTRAP_RESET` unset so the stored password is kept.
 
+## One-command start
+
+`scripts/start.sh` is a plain shell script. It loads `.env` when that file
+exists, then runs the same `python -m pal.cli` commands documented above.
+
+```bash
+./scripts/start.sh dashboard    # research dashboard
+./scripts/start.sh scan         # session clock, credential report, then a scan
+./scripts/start.sh paper        # simulated paper replay (demo data if the db is empty)
+./scripts/start.sh session      # America/New_York phase: premarket, regular, closed
+./scripts/start.sh sources      # unset optional credentials, by name
+./scripts/start.sh check        # paper, scan, and a local dashboard health check
+```
+
+Premarket is 04:00–09:30 America/New_York and the regular open is 09:30,
+including on Monday 16 November 2026 (Eastern Standard Time, 14:30 UTC).
+An early close ends the regular session at 13:00. The scanner uses that clock.
+
+Fetching bars does not need a key for `synthetic`, `csv`, `stooq`, or
+`yfinance` (pass `--premarket` on yfinance for extended-hours bars). Alpaca
+IEX needs `ALPACA_API_KEY_ID` and `ALPACA_API_SECRET_KEY`. Finnhub news and
+share count need `FINNHUB_API_KEY`. When those are unset, `sources` and `scan`
+print the variable names and keep running. There is no brokerage key.
+
+A Friday 13 November 2026 probe of yfinance 1-minute bars for AAPL returned
+the 04:00 ET premarket window (216 bars) and the 09:30 ET regular session.
+Every premarket bar had volume 0, and the regular session had volume. The
+scanner reports that 0. It does not invent premarket share volume. Alpaca IEX
+was not called, because those two keys were unset.
+
 ## Running the dashboard
 
 ```bash
-python -m pal.cli serve
+./scripts/start.sh dashboard
+# or: python -m pal.cli serve
 # http://127.0.0.1:12000
 ```
 

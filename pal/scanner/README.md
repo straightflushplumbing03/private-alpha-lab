@@ -35,11 +35,13 @@ membership loaded, that request scans nobody and the result says so.
 ## Sessions
 
 Clock times are America/New_York, so EDT and EST both land on the right
-session. Premarket is 04:00–09:30, the regular open is 09:30, the regular
-close is 16:00, after-hours runs to 20:00. Weekends and the holidays in
-`pal.data.calendar` are closed. A bar timestamped exactly 00:00 UTC is a
-daily bar for that UTC date (the way Yahoo and the CSV adapter store daily
-bars), not midnight in New York.
+session. Premarket is 04:00–09:30, the regular open is 09:30, and the regular
+close is 16:00, or 13:00 on an early close. After-hours runs until 20:00, or
+until 17:00 after an early close. Weekends and exchange holidays are closed.
+`python -m pal.cli session` prints the phase of the current clock, including
+premarket before the open. A bar timestamped exactly 00:00 UTC is a daily bar
+for that UTC date (the way Yahoo and the CSV adapter store daily bars), not
+midnight in New York.
 
 ## Score
 

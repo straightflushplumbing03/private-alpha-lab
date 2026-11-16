@@ -140,7 +140,7 @@ program, and fix the remaining search-breadth limits.
   evidence.** Report failures; keep every experiment.
 - **No paid data or service without explicit owner approval.**
 - **Never commit secrets.** `.env*` stays ignored; keys live in the environment.
-- **Never touch the plumbing repositories or infrastructure.**
+- **This repository stays standalone.** Do not import code, configuration, credentials, or infrastructure from any other project.
 - Branch + PR only; the owner reviews and merges.
 
 ---

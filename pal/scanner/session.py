@@ -4,8 +4,10 @@ Sessions are defined on the America/New_York clock so daylight-saving time
 comes from the zone database rather than a fixed UTC offset.
 
 * Premarket: 04:00 inclusive through 09:30 exclusive
-* Regular: 09:30 inclusive through 16:00 exclusive
-* After-hours: 16:00 inclusive through 20:00 exclusive
+* Regular: 09:30 inclusive through the cash close (16:00, or 13:00 on an
+  early close) exclusive
+* After-hours: the cash close inclusive through 20:00 exclusive, or through
+  17:00 on an early close
 * Anything else, plus weekends and exchange holidays: closed
 
 Daily bars in this platform are timestamped at 00:00 UTC (the yfinance and CSV
@@ -16,15 +18,18 @@ from __future__ import annotations
 
 import pandas as pd
 
-from pal.data.calendar import is_us_market_holiday
+from pal.data.sessions import (
+    AFTERHOURS_CLOSE,
+    EARLY_AFTERHOURS_CLOSE,
+    EARLY_CLOSE,
+    PREMARKET_OPEN,
+    REGULAR_CLOSE,
+    REGULAR_OPEN,
+    is_us_market_holiday,
+    rth_close_minute,
+)
 
 ET = "America/New_York"
-
-# Minutes since midnight, America/New_York.
-PREMARKET_OPEN = 4 * 60
-REGULAR_OPEN = 9 * 60 + 30
-REGULAR_CLOSE = 16 * 60
-AFTERHOURS_CLOSE = 20 * 60
 
 
 def parse_timestamp(value) -> pd.Timestamp:
@@ -70,18 +75,26 @@ def annotate(frame: pd.DataFrame) -> pd.DataFrame:
     # Clock phase applies only to intraday prints on a real session day.
     # Daily bars represent the regular session of their UTC date. Weekends
     # and holidays are closed even when the clock would say otherwise.
+    # The cash close is per session date, so a 13:00 early close is not
+    # still "regular" at 15:30.
     session_day = ~is_daily & ~weekend & ~holiday & ts.notna()
+    close_minute = dates.dt.date.map(
+        lambda d: rth_close_minute(d) if pd.notna(d) else REGULAR_CLOSE
+    ).fillna(REGULAR_CLOSE).astype(int)
+    after_end = close_minute.map(
+        lambda m: EARLY_AFTERHOURS_CLOSE if int(m) <= EARLY_CLOSE else AFTERHOURS_CLOSE
+    ).astype(int)
     phase = pd.Series("closed", index=out.index, dtype=object)
     phase = phase.mask(
         session_day & (minute >= PREMARKET_OPEN) & (minute < REGULAR_OPEN),
         "premarket",
     )
     phase = phase.mask(
-        session_day & (minute >= REGULAR_OPEN) & (minute < REGULAR_CLOSE),
+        session_day & (minute >= REGULAR_OPEN) & (minute < close_minute),
         "regular",
     )
     phase = phase.mask(
-        session_day & (minute >= REGULAR_CLOSE) & (minute < AFTERHOURS_CLOSE),
+        session_day & (minute >= close_minute) & (minute < after_end),
         "afterhours",
     )
     phase = phase.mask(is_daily & ~weekend & ~holiday, "regular")

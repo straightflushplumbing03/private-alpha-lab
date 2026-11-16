@@ -55,15 +55,24 @@ python -m pal.cli seed
 # 4. Run a discovery campaign against dataset 1
 python -m pal.cli campaign --dataset 1
 
-# 5. Start the dashboard
-python -m pal.cli serve
-# open http://127.0.0.1:12000  (sign in with the account you created)
+# 5. Start the dashboard, the scanner, or a paper-trading replay
+./scripts/start.sh dashboard   # http://127.0.0.1:12000
+./scripts/start.sh scan        # New York session clock, then a research scan
+./scripts/start.sh paper       # one simulated replay; no live orders
+./scripts/start.sh check       # scan, paper, and a dashboard health check
 ```
+
+`python -m pal.cli serve`, `scan`, and `paper` are the same commands the
+script calls. `python -m pal.cli session` prints whether the cash market is
+in premarket (04:00–09:30 America/New_York), the regular session (09:30 until
+the close), or closed. `python -m pal.cli sources` names any unset optional
+data credentials and does not print secret values. No brokerage key is
+required.
 
 Run the tests:
 
 ```bash
-python -m pytest tests/ -q          # 419 passed, 1 skipped (live catalyst)
+python -m pytest tests/ -q          # 425 passed, 1 skipped (live catalyst)
 python scripts/smoke_test.py        # end-to-end sanity check
 python scripts/verify_platform.py   # safety invariants + HTTP headers
 ```
@@ -87,7 +96,10 @@ python -m pal.cli history                    # experiment counts + full search h
 python -m pal.cli invalidate --run-id R --reason "..." # invalidate (keeps the record)
 python -m pal.cli budget                     # provider spend and caps
 python -m pal.cli rank                       # rank all stored experiments
+python -m pal.cli session                   # premarket / regular / closed, New York
+python -m pal.cli sources                   # which optional data credentials are unset
 python -m pal.cli scan                       # rank stored equities (no orders)
+python -m pal.cli scan --as-of now           # align the scan to the current clock
 python -m pal.cli scan --save                # append the run to scan history
 python -m pal.cli scan --preset equity-smallcap  # strict: missing float/premarket is not a match
 python -m pal.cli scan-history               # list saved scans
