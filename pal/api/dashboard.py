@@ -213,6 +213,108 @@ class DashboardService:
         from pal.ldms.service import LDMSResearch
         return LDMSResearch(self.db).dashboard(dataset_id=dataset_id)
 
+    def prebreakout(self) -> dict:
+        """Pre-breakout research section: latest study, coverage, and scan.
+
+        Reads the report written by ``pal.prebreakout.pipeline``. When no study
+        has been run it says so plainly instead of showing invented numbers.
+        """
+        import json
+        from pathlib import Path
+
+        out_dir = Path("docs/prebreakout")
+        result_path = out_dir / "run_result.json"
+        if not result_path.exists():
+            return {"status": "not_run",
+                    "message": "run `python -m pal.cli prebreakout study` to "
+                               "generate the pre-breakout research report"}
+        try:
+            result = json.loads(result_path.read_text())
+        except (json.JSONDecodeError, OSError) as exc:
+            return {"status": "unreadable", "message": str(exc)}
+
+        cov = result.get("coverage", {})
+        tour = result.get("tournament", {})
+        return {
+            "status": "ok",
+            "generated_at": result.get("generated_at"),
+            "study_window": result.get("study_window"),
+            "universe": {
+                "symbols_with_data": cov.get("symbols_with_data"),
+                "symbols_failed": cov.get("symbols_failed"),
+                "sessions_covered": cov.get("sessions_covered"),
+                "price_band_rows": cov.get("price_band_rows"),
+            },
+            "data_limits": {
+                "intraday": cov.get("intraday_available"),
+                "premarket_volume": cov.get("premarket_volume_available"),
+                "float_point_in_time": cov.get("float_pit_available"),
+                "delisted_prices": cov.get("delisted_prices_available"),
+                "spreads": cov.get("spreads_available"),
+            },
+            "base_rates": result.get("base_rates"),
+            "panel": {
+                "rows": result.get("panel_rows"),
+                "breakouts": result.get("panel_breakouts"),
+            },
+            "directional": result.get("directional"),
+            "winner": tour.get("winner"),
+            "candidates": [
+                {"key": c.get("key"), "verdict": c.get("verdict"),
+                 "train_lift": c.get("train_lift")}
+                for c in tour.get("candidates", [])
+            ],
+            "survivorship_note": cov.get("survivorship_note"),
+        }
+
+    def qqq_options(self) -> dict:
+        """QQQ options research section: latest study, validation and readiness.
+
+        Reads the report written by ``pal.qqq_options.pipeline``. It reports the
+        shadow label and refuses to imply an option P&L exists.
+        """
+        import json
+        from pathlib import Path
+
+        result_path = Path("docs/qqq_options/run_result.json")
+        if not result_path.exists():
+            return {"status": "not_run",
+                    "message": "run `python -m pal.cli qqq-options study` to "
+                               "generate the QQQ options research report"}
+        try:
+            r = json.loads(result_path.read_text())
+        except (json.JSONDecodeError, OSError) as exc:
+            return {"status": "unreadable", "message": str(exc)}
+
+        rd = r.get("readiness", {})
+        val = r.get("validation", {})
+        return {
+            "status": "ok",
+            "generated_at": r.get("generated_at"),
+            "session": r.get("session"),
+            "label": r.get("label"),
+            "option_pnl_available": False,
+            "data": r.get("data"),
+            "sessions": r.get("sessions"),
+            "signals": r.get("signals"),
+            "signals_by_strategy": r.get("signals_by_strategy"),
+            "shadow": {k: v for k, v in r.get("shadow_summary", {}).items()
+                       if k != "by_strategy"},
+            "validation_verdict": val.get("verdict"),
+            "validation_reasons": val.get("reasons"),
+            "holdout": val.get("holdout"),
+            "stability": {k: r.get("stability", {}).get(k)
+                          for k in ("assessed", "positive_sets", "sets", "stable")},
+            "profitability": r.get("profitability"),
+            "readiness": {
+                "verdict": rd.get("verdict"),
+                "ready_for_signal": rd.get("ready_for_signal"),
+                "ready_for_option_fill": rd.get("ready_for_option_fill"),
+                "blockers": rd.get("blockers"),
+                "risk": rd.get("risk"),
+            },
+        }
+
     def full_snapshot(self) -> dict:
         latest = self.db.query_one(
             "SELECT id FROM datasets ORDER BY id DESC LIMIT 1")
@@ -226,6 +328,8 @@ class DashboardService:
             "risk": self.risk_monitoring(),
             "data_status": self.data_status(),
             "ldms": self.ldms(dataset_id=dataset_id),
+            "prebreakout": self.prebreakout(),
+            "qqq_options": self.qqq_options(),
             "search_history": self.experiments.search_history(),
         }
 

@@ -1,0 +1,2 @@
+session,ts_utc,ts_pt,action,reason,underlying_price,strategy,setup,bid,ask,hypothetical_entry,hypothetical_exit,hypothetical_pnl,risk_checked,risk_note,mode,contract_symbol,contract_expiry,contract_strike,contract_right,contract_quality,contract_tradable,implied_volatility
+2026-12-01,2026-12-01T05:59:10.437721+00:00,2026-11-30 21:59 PT,NO TRADE,no strategy fired after the opening range; no trade is forced to meet a quota,,,,,,,,,False,,SHADOW_UNDERLYING_PROXY,,,,,,,
