@@ -1,0 +1,399 @@
+{
+  "generated_at": "2026-12-01T05:45:49.958464+00:00",
+  "label": "SHADOW_UNDERLYING_PROXY",
+  "session": "2026-12-01",
+  "data": {
+    "f5_bars": 4644,
+    "f15_bars": 1548,
+    "first": "2026-09-04",
+    "last": "2026-11-30"
+  },
+  "sessions": 60,
+  "signals": 254,
+  "signals_by_strategy": {
+    "pullback5_trend15": 94,
+    "orb15_vwap_retest": 97,
+    "vwap_reclaim_rejection": 63
+  },
+  "shadow_summary": {
+    "label": "SHADOW_UNDERLYING_PROXY",
+    "trades": 254,
+    "win_rate": 0.3636,
+    "avg_winner_pct": 0.00237,
+    "avg_loser_pct": -0.00213,
+    "expectancy_pct": -0.00049,
+    "median_pct": -0.00071,
+    "by_strategy": {
+      "orb15_vwap_retest": {
+        "trades": 97,
+        "expectancy_pct": -0.00085,
+        "win_rate": 0.2917
+      },
+      "pullback5_trend15": {
+        "trades": 94,
+        "expectancy_pct": -0.00037,
+        "win_rate": 0.3936
+      },
+      "vwap_reclaim_rejection": {
+        "trades": 63,
+        "expectancy_pct": -0.0001,
+        "win_rate": 0.4286
+      }
+    },
+    "option_pnl_available": false,
+    "why_no_option_pnl": "no historical option quotes; an underlying percentage is not an option return"
+  },
+  "risk_gate": {
+    "enforced": false,
+    "paper_account": 5000.0,
+    "max_daily_loss": 50.0,
+    "max_risk_per_trade": 25.0,
+    "reason": "no option premium available; dollar risk is not measurable, so the caps are defined but cannot be applied to a shadow trade",
+    "trades": 254,
+    "label": "SHADOW_UNDERLYING_PROXY"
+  },
+  "validation": {
+    "label": "SHADOW_UNDERLYING_PROXY",
+    "unit": "underlying percent per trade (NOT an option return)",
+    "verdict": "rejected",
+    "reasons": [
+      "no strategy cleared FDR on the training slice",
+      "holdout expectancy is not positive",
+      "walk-forward positive in only 2/8 folds",
+      "positive in only 0/3 months"
+    ],
+    "profitability_claimed": false,
+    "results": [
+      {
+        "strategy": "orb15_vwap_retest",
+        "n": 53,
+        "mean_pct": -0.000703,
+        "t": -2.492,
+        "p": 0.013139170234178543,
+        "q": 0.0394,
+        "sharpe": -5.4338,
+        "profit_factor": 0.3917,
+        "max_drawdown": -0.038921,
+        "expectancy_pct": -0.000703,
+        "significant": false,
+        "dsr": 0.0
+      },
+      {
+        "strategy": "vwap_reclaim_rejection",
+        "n": 30,
+        "mean_pct": -0.000372,
+        "t": -0.7948,
+        "p": 0.43073181235281965,
+        "q": 0.6461,
+        "sharpe": -2.3035,
+        "profit_factor": 0.6785,
+        "max_drawdown": -0.01376,
+        "expectancy_pct": -0.000372,
+        "significant": false,
+        "dsr": 0.0
+      },
+      {
+        "strategy": "pullback5_trend15",
+        "n": 43,
+        "mean_pct": 1.7e-05,
+        "t": 0.0666,
+        "p": 0.9472225982270512,
+        "q": 0.9472,
+        "sharpe": 0.1612,
+        "profit_factor": 1.0308,
+        "max_drawdown": -0.009737,
+        "expectancy_pct": 1.7e-05,
+        "significant": false,
+        "dsr": 0.0
+      }
+    ],
+    "splits": {
+      "train": {
+        "start": "2026-09-04",
+        "end": "2026-10-15"
+      },
+      "validation": {
+        "start": "2026-10-16",
+        "end": "2026-11-05"
+      },
+      "holdout": {
+        "start": "2026-11-06",
+        "end": "2026-11-30"
+      }
+    },
+    "walk_forward": [
+      {
+        "strategy": "orb15_vwap_retest",
+        "train_mean": -0.000665,
+        "test_mean": -0.000432,
+        "test_n": 16,
+        "test_positive": false
+      },
+      {
+        "strategy": "orb15_vwap_retest",
+        "train_mean": -0.000442,
+        "test_mean": -0.000346,
+        "test_n": 16,
+        "test_positive": false
+      },
+      {
+        "strategy": "pullback5_trend15",
+        "train_mean": -1.9e-05,
+        "test_mean": -0.001122,
+        "test_n": 15,
+        "test_positive": false
+      },
+      {
+        "strategy": "pullback5_trend15",
+        "train_mean": -0.000377,
+        "test_mean": 0.000369,
+        "test_n": 15,
+        "test_positive": true
+      },
+      {
+        "strategy": "pullback5_trend15",
+        "train_mean": -0.000518,
+        "test_mean": -0.001233,
+        "test_n": 15,
+        "test_positive": false
+      },
+      {
+        "strategy": "vwap_reclaim_rejection",
+        "train_mean": -0.000473,
+        "test_mean": 0.0024,
+        "test_n": 10,
+        "test_positive": true
+      },
+      {
+        "strategy": "vwap_reclaim_rejection",
+        "train_mean": 5.8e-05,
+        "test_mean": -0.000169,
+        "test_n": 10,
+        "test_positive": false
+      },
+      {
+        "strategy": "vwap_reclaim_rejection",
+        "train_mean": 0.000451,
+        "test_mean": -0.000713,
+        "test_n": 10,
+        "test_positive": false
+      }
+    ],
+    "regimes": [
+      {
+        "month": "2026-09",
+        "n": 85,
+        "mean_pct": -0.000402,
+        "positive": false
+      },
+      {
+        "month": "2026-10",
+        "n": 90,
+        "mean_pct": -0.000295,
+        "positive": false
+      },
+      {
+        "month": "2026-11",
+        "n": 78,
+        "mean_pct": -0.000801,
+        "positive": false
+      }
+    ],
+    "stability": {},
+    "holdout": {
+      "n": 64,
+      "mean_pct": -0.001073,
+      "t": -2.5579,
+      "p": 0.010840676453711673,
+      "positive": false
+    }
+  },
+  "stability": {
+    "strategy": "orb15_vwap_retest",
+    "assessed": true,
+    "sets": 4,
+    "positive_sets": 0,
+    "min_mean": -0.000959,
+    "max_mean": -0.000596,
+    "stable": false,
+    "detail": [
+      {
+        "name": "rvol>=1.2",
+        "n": 133,
+        "mean_pct": -0.000596
+      },
+      {
+        "name": "rvol>=1.5",
+        "n": 96,
+        "mean_pct": -0.00085
+      },
+      {
+        "name": "rvol>=1.8",
+        "n": 77,
+        "mean_pct": -0.000904
+      },
+      {
+        "name": "rvol>=2.2",
+        "n": 58,
+        "mean_pct": -0.000959
+      }
+    ]
+  },
+  "profitability": {
+    "profitable": null,
+    "claim": "cannot_claim",
+    "reason": "study is in shadow mode on underlying prices only; option profitability requires real option fills",
+    "validation_verdict": "rejected"
+  },
+  "readiness": {
+    "session": "2026-12-01",
+    "inputs": [
+      {
+        "name": "QQQ intraday 5m/15m bars",
+        "status": "available",
+        "detail": "Yahoo serves 5m/15m bars for roughly the last 60 days; the session must fall inside that window or the scanner has no bars.",
+        "blocks_signal": false
+      },
+      {
+        "name": "SPY confirmation bars",
+        "status": "available",
+        "detail": "Directional filter only; a missing symbol downgrades the signal to QQQ-only rather than blocking it.",
+        "blocks_signal": false
+      },
+      {
+        "name": "^NDX confirmation bars",
+        "status": "available",
+        "detail": "Directional filter only; a missing symbol downgrades the signal to QQQ-only rather than blocking it.",
+        "blocks_signal": false
+      },
+      {
+        "name": "0DTE option chain",
+        "status": "available",
+        "detail": "expiries: ['2026-12-01']",
+        "blocks_signal": true
+      },
+      {
+        "name": "1-3 DTE option chain",
+        "status": "available",
+        "detail": "expiries: ['2026-12-02', '2026-12-03', '2026-12-04']",
+        "blocks_signal": true
+      },
+      {
+        "name": "Historical option quotes",
+        "status": "missing",
+        "detail": "No free archive exists, so no historical option backtest is possible.",
+        "blocks_signal": false
+      }
+    ],
+    "expiries": {
+      "underlying": "QQQ",
+      "session": "2026-12-01",
+      "all_expiries": [
+        "2026-12-01",
+        "2026-12-02",
+        "2026-12-03",
+        "2026-12-04",
+        "2026-12-07",
+        "2026-12-08",
+        "2026-12-09",
+        "2026-12-10",
+        "2026-12-11",
+        "2026-12-18",
+        "2026-12-24",
+        "2026-12-31",
+        "2027-01-08",
+        "2027-01-15",
+        "2027-01-29",
+        "2027-02-19",
+        "2027-02-26",
+        "2027-03-19",
+        "2027-03-31",
+        "2027-04-16",
+        "2027-05-21",
+        "2027-06-17",
+        "2027-06-30",
+        "2027-09-17",
+        "2027-09-30",
+        "2027-12-17",
+        "2028-01-21",
+        "2028-06-16",
+        "2028-12-15",
+        "2029-01-19"
+      ],
+      "zero_dte": [
+        "2026-12-01"
+      ],
+      "one_to_three_dte": [
+        "2026-12-02",
+        "2026-12-03",
+        "2026-12-04"
+      ],
+      "has_zero_dte": true,
+      "notes": []
+    },
+    "quote_readiness": {
+      "expiries_checked": 3,
+      "contracts": 875,
+      "quoted": 0,
+      "tradable": 0,
+      "can_price_a_trade": false,
+      "verdict": "no tradable contract: option P&L cannot be measured; shadow monitoring only",
+      "gaps": [
+        "No historical option chain archive is available from any free source, so a historical option backtest cannot be run here.",
+        "The current snapshot's bid and ask are mostly zero; a zero bid or zero ask is recorded as unquotable and is never filled.",
+        "Open interest is frequently zero in the free snapshot, so contract liquidity cannot be confirmed from it.",
+        "Implied volatility from the free snapshot is frequently a placeholder (0.00001), so it is not used as a filter input.",
+        "Per-contract historical greeks (delta, gamma, theta, vega) are not available; greeks are not fabricated.",
+        "Intraday option bid/ask time series do not exist here; quote staleness can only be judged from the last-trade timestamp of a single snapshot."
+      ]
+    },
+    "ready_for_signal": true,
+    "ready_for_option_fill": false,
+    "verdict": "shadow mode: signals can be produced, option fills cannot be priced",
+    "blockers": [
+      "no tradable option contract in the snapshot: bid/ask are zero, so an option P&L cannot be measured. The scanner runs in shadow mode on the underlying."
+    ],
+    "risk": {
+      "paper_account": 5000.0,
+      "max_daily_loss": 50.0,
+      "max_risk_per_trade": 25.0,
+      "live_trading": false,
+      "order_routing": false,
+      "note": "simulated only; no broker connection exists in this codebase"
+    }
+  },
+  "chain_quality": {
+    "2026-12-01": {
+      "underlying": "QQQ",
+      "expiry": "2026-12-01",
+      "retrieved_utc": "2026-12-01T05:46:03.166046+00:00",
+      "spot": 658.1500244140625,
+      "contracts": 360,
+      "quoted": 0,
+      "tradable": 0,
+      "error": null,
+      "quality_counts": {
+        "no_quote": 360
+      }
+    },
+    "2026-12-02": {
+      "underlying": "QQQ",
+      "expiry": "2026-12-02",
+      "retrieved_utc": "2026-12-01T05:46:03.453187+00:00",
+      "spot": 658.1500244140625,
+      "contracts": 293,
+      "quoted": 0,
+      "tradable": 0,
+      "error": null,
+      "quality_counts": {
+        "no_quote": 293
+      }
+    }
+  },
+  "fill_models": [
+    "ask_entry_bid_exit",
+    "realistic_limit",
+    "midpoint"
+  ],
+  "option_pnl_available": false
+}

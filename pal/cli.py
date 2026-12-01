@@ -106,6 +106,197 @@ def cmd_campaign(args) -> int:
 
 
 
+def cmd_prebreakout(args) -> int:
+    """Pre-breakout small-cap research: fetch, study, scan. No orders."""
+    import pickle
+    from pathlib import Path as _Path
+
+    import pandas as _pd
+
+    assert_research_only()
+    data_dir = _Path("data/prebreakout")
+    cache = data_dir / "bars_all.pkl"
+
+    def _load():
+        if not cache.exists():
+            print(f"no cached bars at {cache}; run `pal prebreakout fetch` first",
+                  file=sys.stderr)
+            return None, None
+        with open(cache, "rb") as fh:
+            bars = pickle.load(fh)
+        meta = None
+        mpath = data_dir / "fetch_meta.csv"
+        if mpath.exists():
+            meta = _pd.read_csv(mpath)
+        return bars, meta
+
+    cmd = args.preb_command
+
+    if cmd == "fetch":
+        from pal.prebreakout.data import fetch_batch
+        from pal.prebreakout.universe import fetch_listings
+
+        data_dir.mkdir(parents=True, exist_ok=True)
+        listings = fetch_listings()
+        symbols = sorted(l.symbol for l in listings if l.is_common_equity)
+        if args.limit:
+            symbols = symbols[:args.limit]
+        print(f"fetching {len(symbols)} common-equity symbols "
+              f"({args.start} to {args.end})", file=sys.stderr)
+
+        def _progress(done, total, sym, _r):
+            if done % 400 == 0 or done == total:
+                print(f"  {done}/{total}", file=sys.stderr)
+
+        res = fetch_batch(symbols, start=args.start, end=args.end,
+                          chunk=args.chunk, progress=_progress)
+        ok = {s: r.frame for s, r in res.items() if r.ok}
+        with open(cache, "wb") as fh:
+            pickle.dump(ok, fh)
+        _pd.DataFrame([r.to_dict() for r in res.values()]).to_csv(
+            data_dir / "fetch_meta.csv", index=False)
+        print(json.dumps({"requested": len(symbols), "with_data": len(ok),
+                          "failed": len(symbols) - len(ok),
+                          "bars": int(sum(len(f) for f in ok.values())),
+                          "cache": str(cache)}, indent=2))
+        return 0
+
+    if cmd == "coverage":
+        from pal.prebreakout.coverage import build_coverage_report
+
+        bars, meta = _load()
+        if bars is None:
+            return 1
+        rep = build_coverage_report(bars, meta)
+        print(json.dumps(rep.to_dict(), indent=2, default=str))
+        return 0
+
+    if cmd == "study":
+        from pal.prebreakout.pipeline import run_pipeline
+
+        bars, meta = _load()
+        if bars is None:
+            return 1
+        result = run_pipeline(bars, meta, label=args.label)
+        print(json.dumps({
+            "symbols": result["symbols"],
+            "panel_rows": result["panel_rows"],
+            "panel_breakouts": result["panel_breakouts"],
+            "base_rates": result["base_rates"],
+            "winner": result["tournament"]["winner"],
+            "reports": "docs/prebreakout/",
+        }, indent=2, default=str))
+        return 0
+
+    if cmd == "scan":
+        from pal.prebreakout.score import train_score
+        from pal.prebreakout.scanner import scan, track_outcomes
+        from pal.prebreakout.breakouts import label_all
+        from pal.prebreakout.study import build_panel
+        from pal.prebreakout.validation import _slice_panel, chronological_slices
+
+        bars, _ = _load()
+        if bars is None:
+            return 1
+        panel = build_panel(bars, label_all(bars), label=args.label)
+        if panel.empty:
+            print("no panel; cannot train a score", file=sys.stderr)
+            return 1
+        bounds = chronological_slices(panel["as_of"])
+        train = _slice_panel(panel, bounds["train"]) if bounds else panel
+        model = train_score(train)
+        res = scan(bars, model, as_of=args.as_of, top_n=args.top)
+        for sig in res.signals:
+            print(sig.explain())
+            print()
+        if args.track and res.signals:
+            tracked = track_outcomes(bars, res.signals)
+            print(tracked.to_string(index=False))
+        return 0
+
+    print(f"unknown prebreakout command {cmd}", file=sys.stderr)
+    return 2
+
+
+def cmd_qqq_options(args) -> int:
+    """QQQ options momentum research: readiness, study, scan. No orders."""
+    import json as _json
+
+    assert_research_only()
+    cmd = args.qqq_command
+
+    if cmd == "readiness":
+        from pal.qqq_options.readiness import build_readiness
+        rep = build_readiness(args.session, check_network=not args.offline)
+        out = rep.to_dict()
+        if args.text:
+            print(f"Premarket readiness: {out['session']}")
+            print(f"  {out['verdict']}")
+            for i in out["inputs"]:
+                print(f"  [{i['status']:9s}] {i['name']}: {i['detail']}")
+            for b in out["blockers"]:
+                print(f"  BLOCKER: {b}")
+            return 0
+        print(_json.dumps(out, indent=2, default=str))
+        return 0
+
+    if cmd == "study":
+        from pal.qqq_options.pipeline import run
+        res = run(args.out, session=args.session, check_network=not args.offline)
+        print(_json.dumps({
+            "label": res.get("label"),
+            "sessions": res.get("sessions"),
+            "signals": res.get("signals"),
+            "shadow_expectancy_pct": res.get("shadow_summary", {}).get("expectancy_pct"),
+            "validation_verdict": res.get("validation", {}).get("verdict"),
+            "validation_reasons": res.get("validation", {}).get("reasons"),
+            "profitability": res.get("profitability", {}).get("claim"),
+            "ready_for_option_fill": res.get("readiness", {}).get("ready_for_option_fill"),
+            "reports": str(args.out),
+        }, indent=2, default=str))
+        return 0
+
+    if cmd == "scan":
+        from pal.qqq_options import options_data
+        from pal.qqq_options.pipeline import _bars, _confirmation_bars
+        from pal.qqq_options.readiness import build_readiness
+        from pal.qqq_options.scanner import daily_risk_state, record_csv, scan_session
+
+        f5 = _bars("5m")
+        f15 = _bars("15m")
+        if f5.empty or f15.empty:
+            print("no QQQ intraday bars available", file=sys.stderr)
+            return 1
+        conf = _confirmation_bars()
+        chains = {}
+        if not args.offline:
+            rd = build_readiness(args.session)
+            for exp in (rd.expiries.get("zero_dte", [])[:1]
+                        + rd.expiries.get("one_to_three_dte", [])[:1]):
+                chains[exp] = options_data.fetch_chain(exp)
+        decisions = scan_session(f5, f15, session=args.session,
+                                 confirmation=conf, chains=chains)
+        for d in decisions:
+            print(f"[{d.ts_pt}] {d.action}  {d.reason}")
+            if d.contract:
+                c = d.contract
+                print(f"    contract {c['symbol']} bid {c['bid']} ask {c['ask']} "
+                      f"tradable={c['tradable']}")
+            if d.setup:
+                print(f"    setup: {d.setup}")
+        state = daily_risk_state(decisions)
+        print(f"\nrisk: remaining loss budget ${state['remaining_loss_budget']} "
+              f"of ${state['max_daily_loss']}")
+        if args.record:
+            frame = record_csv(decisions)
+            frame.to_csv(args.record, index=False)
+            print(f"record written to {args.record}")
+        return 0
+
+    print(f"unknown qqq-options command {cmd}", file=sys.stderr)
+    return 2
+
+
 def cmd_quantum(args) -> int:
     """Scheduled or one-shot edge discovery. No orders."""
     from pal.quantum.schedule import run_scheduled
@@ -957,6 +1148,51 @@ def build_parser() -> argparse.ArgumentParser:
     qd.add_argument("--end", default="2026-11-17")
     qd.set_defaults(func=cmd_quantum)
     qsub.add_parser("status", help="show the latest search, top 10, and paper windows").set_defaults(func=cmd_quantum)
+
+    qo = sub.add_parser(
+        "qqq-options",
+        help="QQQ options momentum research: readiness, study, scan (no orders)")
+    qosub = qo.add_subparsers(dest="qqq_command", required=True)
+    qor = qosub.add_parser("readiness", help="premarket readiness report for a session")
+    qor.add_argument("--session", default="2026-12-01")
+    qor.add_argument("--offline", action="store_true",
+                     help="structural report only; skip live quote checks")
+    qor.add_argument("--text", action="store_true")
+    qor.set_defaults(func=cmd_qqq_options)
+    qos = qosub.add_parser("study", help="run the signal study and validation")
+    qos.add_argument("--session", default="2026-12-01")
+    qos.add_argument("--out", default="docs/qqq_options")
+    qos.add_argument("--offline", action="store_true")
+    qos.set_defaults(func=cmd_qqq_options)
+    qoc = qosub.add_parser("scan", help="run the paper scanner for a session")
+    qoc.add_argument("--session", default="2026-12-01")
+    qoc.add_argument("--offline", action="store_true")
+    qoc.add_argument("--record", default=None, help="write the audit CSV here")
+    qoc.set_defaults(func=cmd_qqq_options)
+
+    pb = sub.add_parser(
+        "prebreakout",
+        help="pre-breakout small-cap research: fetch, coverage, study, scan (no orders)")
+    pbsub = pb.add_subparsers(dest="preb_command", required=True)
+    pf = pbsub.add_parser("fetch", help="download daily bars for the common-equity universe")
+    pf.add_argument("--start", default="2021-11-01")
+    pf.add_argument("--end", default="2026-11-07")
+    pf.add_argument("--chunk", type=int, default=40)
+    pf.add_argument("--limit", type=int, default=None,
+                    help="cap the symbol count (for a quick run)")
+    pf.set_defaults(func=cmd_prebreakout)
+    pbsub.add_parser("coverage", help="print the measured data coverage report").set_defaults(func=cmd_prebreakout)
+    ps = pbsub.add_parser("study", help="run the full study and write reports")
+    ps.add_argument("--label", default="up100_20d",
+                    choices=["up30_5d", "up50_10d", "up100_20d"])
+    ps.set_defaults(func=cmd_prebreakout)
+    psc = pbsub.add_parser("scan", help="score and explain the latest candidates")
+    psc.add_argument("--as-of", dest="as_of", default=None)
+    psc.add_argument("--top", type=int, default=15)
+    psc.add_argument("--label", default="up100_20d")
+    psc.add_argument("--track", action="store_true",
+                     help="measure forward outcomes for the signals shown")
+    psc.set_defaults(func=cmd_prebreakout)
 
     idp = sub.add_parser("identity",
                          help="security master: build from EDGAR, inspect, resolve")
