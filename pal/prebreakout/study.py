@@ -172,18 +172,22 @@ def build_panel(
     sel = outcomes[outcomes["label"] == label]
     if sel.empty:
         return pd.DataFrame()
-    hit_lookup = {(r["symbol"], r["as_of"]): bool(r["hit"]) for _, r in sel.iterrows()}
+    outcome_cols = ["symbol", "as_of", "hit", "horizon", "target_pct",
+                    "entry_close", "terminal_return"]
+    outcome_rows = sel[[c for c in outcome_cols if c in sel.columns]].copy()
     frames = []
     for sym, frame in bars.items():
-        keys = [(sym, d) for d in frame["ts"].str[:10] if (sym, d) in hit_lookup]
-        if not keys:
+        if frame is None or frame.empty:
             continue
         fp = compute_footprint(frame)
         fp["symbol"] = sym
         fp["as_of"] = fp["ts"].str[:10]
-        fp["hit"] = fp["as_of"].map(lambda d: hit_lookup.get((sym, d)))
-        fp = fp.dropna(subset=["hit"])
-        frames.append(fp[fp["as_of"].isin([k[1] for k in keys])])
+        joined = fp.merge(outcome_rows[outcome_rows["symbol"] == sym],
+                          on=["symbol", "as_of"], how="inner",
+                          suffixes=("", "_outcome"))
+        if not joined.empty:
+            joined["hit"] = joined["hit"].astype(bool)
+            frames.append(joined)
     if not frames:
         return pd.DataFrame()
     panel = pd.concat(frames, ignore_index=True)
