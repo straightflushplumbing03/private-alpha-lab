@@ -837,3 +837,57 @@ def test_form4_without_priced_direct_purchase_is_not_an_insider_buy():
       </nonDerivativeTransaction>
     </nonDerivativeTable></ownershipDocument>"""
     assert classify_filing("4", "", xml) == []
+
+
+def test_insider_purchase_clusters_require_distinct_people_and_filings():
+    from pal.catalyst.insider import cluster_insider_purchases
+
+    def filing(owner, accession, day, price):
+        return {
+            "type": "insider.open_market_purchase",
+            "ticker": "ABCD",
+            "accession": accession,
+            "source_url": "https://www.sec.gov/example/" + accession,
+            "details": {
+                "owner_names": [owner],
+                "transactions": [{
+                    "transaction_code": "P", "ownership": "direct",
+                    "trade_date": day, "shares": 10000, "price": price,
+                }],
+            },
+        }
+
+    rows = [
+        filing("CEO One", "accession-1", "2024-03-01", 1.20),
+        filing("Director Two", "accession-2", "2024-03-07", 1.25),
+        filing("CFO Three", "accession-3", "2024-03-10", 1.18),
+    ]
+    clusters = cluster_insider_purchases(rows)
+    assert clusters
+    cluster = clusters[0]
+    assert cluster["ticker"] == "ABCD"
+    assert cluster["independent_insider_count"] == 3
+    assert cluster["distinct_filing_count"] == 3
+    assert cluster["purchase_type_caveat"].startswith("SEC code P")
+    assert cluster["shares_bought"] == 30000
+
+
+def test_insider_purchase_cluster_rejects_repeated_filing_and_distant_price():
+    from pal.catalyst.insider import cluster_insider_purchases
+
+    def filing(owner, accession, day, price):
+        return {
+            "type": "insider.open_market_purchase", "ticker": "ABCD",
+            "accession": accession,
+            "details": {"owner_names": [owner], "transactions": [{
+                "transaction_code": "P", "ownership": "direct",
+                "trade_date": day, "shares": 1000, "price": price,
+            }]},
+        }
+
+    rows = [
+        filing("Same Insider", "one-accession", "2024-03-01", 1.00),
+        filing("Same Insider", "one-accession", "2024-03-02", 1.01),
+        filing("Other Insider", "other-accession", "2024-03-03", 1.50),
+    ]
+    assert cluster_insider_purchases(rows) == []
