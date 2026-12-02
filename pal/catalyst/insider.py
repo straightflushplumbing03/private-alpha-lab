@@ -99,4 +99,18 @@ def cluster_insider_purchases(
             "max_price": round(max(r["price"] for r in group), 4),
             "source_urls": sorted({r["source_url"] for r in group if r["source_url"]}),
         })
-    return output
+    # Keep the broadest valid cluster; do not emit every overlapping subset.
+    filtered = []
+    for cluster in sorted(
+        output,
+        key=lambda x: (-x["distinct_filing_count"], x["ticker"], x["window_start"]),
+    ):
+        accessions = set(cluster["accessions"])
+        if any(
+            prior["ticker"] == cluster["ticker"]
+            and accessions.issubset(set(prior["accessions"]))
+            for prior in filtered
+        ):
+            continue
+        filtered.append(cluster)
+    return sorted(filtered, key=lambda x: (x["ticker"], x["window_start"]))
