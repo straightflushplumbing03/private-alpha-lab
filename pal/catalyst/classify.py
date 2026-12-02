@@ -190,6 +190,8 @@ def _form4_purchase_detection(raw_xml: str) -> Detection | None:
     def child_value(node, parent_name):
         for parent in node.iter():
             if local_name(parent) == parent_name:
+                if parent.text and parent.text.strip():
+                    return parent.text.strip()
                 for child in parent.iter():
                     if local_name(child) == "value" and child.text:
                         return child.text.strip()
