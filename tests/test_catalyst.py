@@ -789,3 +789,105 @@ def test_live_edgar_submissions_are_not_fabricated():
         assert catalyst.evidence
         assert catalyst.event_time.endswith("Z")
         assert catalyst.source == "sec_edgar"
+
+
+def test_form4_only_emits_direct_priced_code_p_purchases():
+    xml = """<ownershipDocument>
+      <reportingOwner><reportingOwnerId><rptOwnerName>Jane Insider</rptOwnerName></reportingOwnerId></reportingOwner>
+      <nonDerivativeTable>
+        <nonDerivativeTransaction>
+          <transactionDate><value>2024-03-18</value></transactionDate>
+          <transactionCoding><transactionCode>P</transactionCode></transactionCoding>
+          <transactionAmounts>
+            <transactionShares><value>10000</value></transactionShares>
+            <transactionPricePerShare><value>1.25</value></transactionPricePerShare>
+          </transactionAmounts>
+          <ownershipNature><directOrIndirectOwnership><value>D</value></directOrIndirectOwnership></ownershipNature>
+        </nonDerivativeTransaction>
+        <nonDerivativeTransaction>
+          <transactionCoding><transactionCode>M</transactionCode></transactionCoding>
+          <transactionAmounts><transactionShares><value>5000</value></transactionShares><transactionPricePerShare><value>0.50</value></transactionPricePerShare></transactionAmounts>
+          <ownershipNature><directOrIndirectOwnership><value>D</value></directOrIndirectOwnership></ownershipNature>
+        </nonDerivativeTransaction>
+        <nonDerivativeTransaction>
+          <transactionCoding><transactionCode>P</transactionCode></transactionCoding>
+          <transactionAmounts><transactionShares><value>20000</value></transactionShares><transactionPricePerShare><value>1.10</value></transactionPricePerShare></transactionAmounts>
+          <ownershipNature><directOrIndirectOwnership><value>I</value></directOrIndirectOwnership></ownershipNature>
+        </nonDerivativeTransaction>
+      </nonDerivativeTable>
+    </ownershipDocument>"""
+    from pal.catalyst.classify import needs_text
+
+    detections = classify_filing("4", "", xml)
+    assert needs_text("4")
+    assert len(detections) == 1
+    assert detections[0].type == "insider.open_market_purchase"
+    assert "Jane Insider" in detections[0].evidence
+    assert "10000.0 shares at $1.2500" in detections[0].evidence
+    assert "5000.0 shares" not in detections[0].evidence
+    assert "20000.0 shares" not in detections[0].evidence
+
+
+def test_form4_without_priced_direct_purchase_is_not_an_insider_buy():
+    xml = """<ownershipDocument><nonDerivativeTable>
+      <nonDerivativeTransaction>
+        <transactionCoding><transactionCode>M</transactionCode></transactionCoding>
+        <transactionAmounts><transactionShares><value>1000</value></transactionShares><transactionPricePerShare><value>1.00</value></transactionPricePerShare></transactionAmounts>
+        <ownershipNature><directOrIndirectOwnership><value>D</value></directOrIndirectOwnership></ownershipNature>
+      </nonDerivativeTransaction>
+    </nonDerivativeTable></ownershipDocument>"""
+    assert classify_filing("4", "", xml) == []
+
+
+def test_insider_purchase_clusters_require_distinct_people_and_filings():
+    from pal.catalyst.insider import cluster_insider_purchases
+
+    def filing(owner, accession, day, price):
+        return {
+            "type": "insider.open_market_purchase",
+            "ticker": "ABCD",
+            "accession": accession,
+            "source_url": "https://www.sec.gov/example/" + accession,
+            "details": {
+                "owner_names": [owner],
+                "transactions": [{
+                    "transaction_code": "P", "ownership": "direct",
+                    "trade_date": day, "shares": 10000, "price": price,
+                }],
+            },
+        }
+
+    rows = [
+        filing("CEO One", "accession-1", "2024-03-01", 1.20),
+        filing("Director Two", "accession-2", "2024-03-07", 1.25),
+        filing("CFO Three", "accession-3", "2024-03-10", 1.18),
+    ]
+    clusters = cluster_insider_purchases(rows)
+    assert len(clusters) == 1
+    cluster = clusters[0]
+    assert cluster["ticker"] == "ABCD"
+    assert cluster["independent_insider_count"] == 3
+    assert cluster["distinct_filing_count"] == 3
+    assert cluster["purchase_type_caveat"].startswith("SEC code P")
+    assert cluster["shares_bought"] == 30000
+
+
+def test_insider_purchase_cluster_rejects_repeated_filing_and_distant_price():
+    from pal.catalyst.insider import cluster_insider_purchases
+
+    def filing(owner, accession, day, price):
+        return {
+            "type": "insider.open_market_purchase", "ticker": "ABCD",
+            "accession": accession,
+            "details": {"owner_names": [owner], "transactions": [{
+                "transaction_code": "P", "ownership": "direct",
+                "trade_date": day, "shares": 1000, "price": price,
+            }]},
+        }
+
+    rows = [
+        filing("Same Insider", "one-accession", "2024-03-01", 1.00),
+        filing("Same Insider", "one-accession", "2024-03-02", 1.01),
+        filing("Other Insider", "other-accession", "2024-03-03", 1.50),
+    ]
+    assert cluster_insider_purchases(rows) == []
