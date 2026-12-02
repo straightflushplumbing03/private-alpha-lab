@@ -863,7 +863,7 @@ def test_insider_purchase_clusters_require_distinct_people_and_filings():
         filing("CFO Three", "accession-3", "2024-03-10", 1.18),
     ]
     clusters = cluster_insider_purchases(rows)
-    assert clusters
+    assert len(clusters) == 1
     cluster = clusters[0]
     assert cluster["ticker"] == "ABCD"
     assert cluster["independent_insider_count"] == 3
