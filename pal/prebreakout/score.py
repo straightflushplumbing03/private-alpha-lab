@@ -108,8 +108,15 @@ def train_score(
     model.base_rate = float(p["hit"].mean())
     model.trained_rows = int(len(p))
 
+    # Forward-outcome metadata is carried in the panel for validation and
+    # cost accounting only. It must never enter the predictor feature set.
+    outcome_metadata = {
+        "horizon", "target_pct", "entry_close", "terminal_return",
+        "max_favorable", "max_adverse", "days_to_hit",
+        "max_drawdown_after", "n_forward",
+    }
     candidates = [c for c in p.columns
-                  if c not in {"symbol", "as_of", "hit", "ts"}
+                  if c not in {"symbol", "as_of", "hit", "ts"} | outcome_metadata
                   and pd.api.types.is_numeric_dtype(p[c])]
     scored: list[FeatureWeight] = []
     for feat in candidates:
