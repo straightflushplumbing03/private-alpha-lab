@@ -12,7 +12,7 @@ from __future__ import annotations
 import html
 import re
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 _SHELF = {"S-3", "F-3", "S-3ASR", "F-3ASR", "S-3D", "F-3D", "S-3MEF", "F-3MEF"}
 _REGISTRATION = {"S-1", "F-1", "S-1MEF", "F-1MEF"}
@@ -127,11 +127,12 @@ _TAG = re.compile(
 
 @dataclass(frozen=True)
 class Detection:
-    """One rule hit. ``evidence`` is a verbatim snippet or the form/item id."""
+    """One rule hit. Evidence and structured details are source-derived."""
 
     type: str
     evidence: str
     rule: str
+    details: dict = field(default_factory=dict)
 
     @property
     def family(self) -> str:
@@ -200,6 +201,7 @@ def _form4_purchase_detection(raw_xml: str) -> Detection | None:
             owners.append(node.text.strip())
 
     purchases = []
+    transactions = []
     for transaction in root.iter():
         if local_name(transaction) != "nonDerivativeTransaction":
             continue
@@ -217,17 +219,26 @@ def _form4_purchase_detection(raw_xml: str) -> Detection | None:
             continue
         if shares <= 0 or price <= 0:
             continue
+        transactions.append({
+            "transaction_code": "P", "ownership": "direct",
+            "trade_date": trade_date, "shares": shares, "price": price,
+        })
         purchases.append("%s shares at $%.4f on %s (direct)"
                          % (shares, price, trade_date or "date unavailable"))
 
     if not purchases:
         return None
-    owner_text = ", ".join(dict.fromkeys(owners)) if owners else "owner not stated"
+    owner_names = list(dict.fromkeys(owners))
+    owner_text = ", ".join(owner_names) if owner_names else "owner not stated"
     evidence = ("Form 4 transaction code P (open-market or private purchase); "
                 "reporting owner: %s; %s"
                 % (owner_text, "; ".join(purchases)))
-    return Detection("insider.open_market_purchase", evidence,
-                     "form4:non_derivative_code_P_direct")
+    return Detection(
+        "insider.open_market_purchase", evidence,
+        "form4:non_derivative_code_P_direct",
+        details={"owner_names": owner_names, "transactions": transactions,
+                 "purchase_type": "open_market_or_private"},
+    )
 
 
 def classify_filing(form: str, items: str | None,
