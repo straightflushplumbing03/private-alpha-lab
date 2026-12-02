@@ -203,9 +203,7 @@ def _top_quantile_eval(panel: pd.DataFrame, scores: pd.Series, name: str,
     base = float(df["hit"].mean())
     top_rate = float(top["hit"].mean()) if len(top) else 0.0
     _, ci_low, ci_high, p = _block_bootstrap_comparison(
-        panel.loc[df.index] if panel.index.equals(df.index) else panel.iloc[df.index],
-        scores.loc[df.index] if scores.index.equals(df.index) else scores.iloc[df.index],
-        quantile=quantile,
+        panel, scores, quantile=quantile,
     )
     return SliceResult(
         name=name, n=len(df), base_rate=round(base, 4),
