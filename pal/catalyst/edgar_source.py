@@ -201,6 +201,7 @@ class EdgarFilingSource:
             cik=int(cik),
             form=row.form or None,
             items=parse_items(row.items),
+            details=detection.details,
         )
 
     def _text_for(self, cik: int, ticker: str, row: FilingRow,
