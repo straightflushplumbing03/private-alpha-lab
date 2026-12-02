@@ -84,6 +84,7 @@ class Catalyst:
     items: tuple[str, ...] = ()
     corroborated: bool = False
     corroborating: tuple[Sighting, ...] = field(default_factory=tuple)
+    details: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         required = {
