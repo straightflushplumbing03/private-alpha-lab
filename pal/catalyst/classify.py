@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import html
 import re
-from dataclasses import dataclass
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
 
 _SHELF = {"S-3", "F-3", "S-3ASR", "F-3ASR", "S-3D", "F-3D", "S-3MEF", "F-3MEF"}
 _REGISTRATION = {"S-1", "F-1", "S-1MEF", "F-1MEF"}
@@ -126,11 +127,12 @@ _TAG = re.compile(
 
 @dataclass(frozen=True)
 class Detection:
-    """One rule hit. ``evidence`` is a verbatim snippet or the form/item id."""
+    """One rule hit. Evidence and structured details are source-derived."""
 
     type: str
     evidence: str
     rule: str
+    details: dict = field(default_factory=dict)
 
     @property
     def family(self) -> str:
@@ -172,7 +174,73 @@ def visible_text(raw: str, *, limit: int = 120_000) -> str:
 def needs_text(form: str) -> bool:
     """True when the form's subtype depends on the document, not the form code."""
     base = base_form(form)
-    return base in _TEXT_FORMS or base.startswith("424B")
+    return base == "4" or base in _TEXT_FORMS or base.startswith("424B")
+
+
+def _form4_purchase_detection(raw_xml: str) -> Detection | None:
+    """Detect only priced, direct, non-derivative Form 4 code-P purchases."""
+    try:
+        root = ET.fromstring(raw_xml)
+    except (ET.ParseError, TypeError, ValueError):
+        return None
+
+    def local_name(node):
+        return node.tag.rsplit("}", 1)[-1] if isinstance(node.tag, str) else ""
+
+    def child_value(node, parent_name):
+        for parent in node.iter():
+            if local_name(parent) == parent_name:
+                if parent.text and parent.text.strip():
+                    return parent.text.strip()
+                for child in parent.iter():
+                    if local_name(child) == "value" and child.text:
+                        return child.text.strip()
+        return ""
+
+    owners = []
+    for node in root.iter():
+        if local_name(node) == "rptOwnerName" and node.text:
+            owners.append(node.text.strip())
+
+    purchases = []
+    transactions = []
+    for transaction in root.iter():
+        if local_name(transaction) != "nonDerivativeTransaction":
+            continue
+        code = child_value(transaction, "transactionCode")
+        ownership = child_value(transaction, "directOrIndirectOwnership")
+        if code != "P" or ownership != "D":
+            continue
+        raw_shares = child_value(transaction, "transactionShares")
+        raw_price = child_value(transaction, "transactionPricePerShare")
+        trade_date = child_value(transaction, "transactionDate")
+        try:
+            shares = float(raw_shares)
+            price = float(raw_price)
+        except (TypeError, ValueError):
+            continue
+        if shares <= 0 or price <= 0:
+            continue
+        transactions.append({
+            "transaction_code": "P", "ownership": "direct",
+            "trade_date": trade_date, "shares": shares, "price": price,
+        })
+        purchases.append("%s shares at $%.4f on %s (direct)"
+                         % (shares, price, trade_date or "date unavailable"))
+
+    if not purchases:
+        return None
+    owner_names = list(dict.fromkeys(owners))
+    owner_text = ", ".join(owner_names) if owner_names else "owner not stated"
+    evidence = ("Form 4 transaction code P (open-market or private purchase); "
+                "reporting owner: %s; %s"
+                % (owner_text, "; ".join(purchases)))
+    return Detection(
+        "insider.open_market_purchase", evidence,
+        "form4:non_derivative_code_P_direct",
+        details={"owner_names": owner_names, "transactions": transactions,
+                 "purchase_type": "open_market_or_private"},
+    )
 
 
 def classify_filing(form: str, items: str | None,
@@ -185,6 +253,10 @@ def classify_filing(form: str, items: str | None,
     form_type = _form_type(base)
     if form_type:
         detections.append(Detection(form_type, f"form={original}", f"form:{base}"))
+    if base == "4" and text:
+        purchase = _form4_purchase_detection(text)
+        if purchase is not None:
+            detections.append(purchase)
 
     for item in parse_items(items):
         mapped = _ITEM_TYPES.get(item)
