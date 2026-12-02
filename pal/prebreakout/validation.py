@@ -226,6 +226,10 @@ def net_return_benchmark(panel: pd.DataFrame, scores: pd.Series, *,
     if "terminal_return" not in panel.columns:
         return {"available": False,
                 "reason": "terminal_return not in panel; net return not computed"}
+    if "horizon" in panel.columns:
+        observed_horizons = pd.to_numeric(panel["horizon"], errors="coerce").dropna()
+        if not observed_horizons.empty:
+            horizon = int(observed_horizons.max())
     df = pd.DataFrame({
         "score": scores.to_numpy(),
         "ret": panel["terminal_return"].to_numpy(dtype=float),
@@ -342,6 +346,11 @@ def validate(
         rep.benchmarks.append({"name": "net_return_test",
                                **net_return_benchmark(sub, sc)})
 
+    # The interval and p-value above are based on contiguous date blocks,
+    # with all symbols from each date kept together and block length >= label horizon.
+    rep.notes.append("uncertainty uses horizon-aware date-block bootstrap; "
+                     "CI is top-minus-rest hit-rate difference")
+
     # Multiple-testing: required p scales with trials searched.
     adj_alpha = alpha / max(n_trials, 1)
     test_res = next((s for s in rep.slices if s.name == "test"), None)
@@ -357,10 +366,16 @@ def validate(
             fails.append(f"test lift {test_res.lift} < {min_lift}")
         if test_res.top_quantile_n < min_top_n:
             fails.append(f"test top-quantile n {test_res.top_quantile_n} < {min_top_n}")
-        if test_res.p_value == test_res.p_value and test_res.p_value > adj_alpha:
-            fails.append(f"test p {test_res.p_value} > multiple-testing alpha {adj_alpha:.5f}")
-        if val_res.p_value == val_res.p_value and val_res.p_value > alpha:
-            fails.append(f"validation p {val_res.p_value} > {alpha}")
+        if not np.isfinite(test_res.p_value):
+            fails.append("test clustered p-value unavailable")
+        elif test_res.p_value > adj_alpha:
+            fails.append(f"test clustered p {test_res.p_value} > multiple-testing alpha {adj_alpha:.5f}")
+        if not np.isfinite(val_res.p_value):
+            fails.append("validation clustered p-value unavailable")
+        elif val_res.p_value > alpha:
+            fails.append(f"validation clustered p {val_res.p_value} > {alpha}")
+        if not np.isfinite(test_res.ci_low) or test_res.ci_low <= 0:
+            fails.append("test top-minus-rest confidence interval does not establish positive lift")
         # consistency: validation and test lifts must agree in direction and be close
         if test_res.lift and val_res.lift:
             ratio = max(test_res.lift, val_res.lift) / max(min(test_res.lift, val_res.lift), 1e-9)
