@@ -309,7 +309,7 @@ def validate(
     if fails:
         rep.verdict = "rejected"
         rep.reasons.extend(fails)
-        rep.rejected.append({"model": model.name, "reasons": fails})
+        rep.rejected.append({"model": name, "reasons": fails})
     else:
         rep.verdict = "validated"
         rep.reasons.append("passed all validation gates")
