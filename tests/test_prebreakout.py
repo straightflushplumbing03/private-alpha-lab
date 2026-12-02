@@ -262,3 +262,22 @@ def test_scan_produces_explained_signals(bars):
         assert sig.reasons  # every signal explains itself
         assert sig.invalidation
         assert sig.risks
+
+
+
+def test_validate_rejects_precomputed_scores_without_model():
+    """A rejected single-feature candidate must be reportable without a model."""
+    rng = np.random.default_rng(17)
+    n = 6000
+    dates = pd.date_range("2021-11-01", periods=400).strftime("%Y-%m-%d")
+    panel = pd.DataFrame({
+        "symbol": "A", "as_of": rng.choice(dates, n),
+        "hit": rng.random(n) < 0.1,
+        "terminal_return": rng.normal(0, 0.2, n),
+        "entry_close": 2.0,
+    })
+    scores = pd.Series(rng.normal(0, 1, n), index=panel.index)
+    rep = validate(panel, scores=scores, min_lift=1.25, n_trials=5)
+    assert rep.verdict == "rejected"
+    assert rep.rejected
+    assert rep.rejected[0]["model"] == "precomputed"
