@@ -789,3 +789,51 @@ def test_live_edgar_submissions_are_not_fabricated():
         assert catalyst.evidence
         assert catalyst.event_time.endswith("Z")
         assert catalyst.source == "sec_edgar"
+
+
+def test_form4_only_emits_direct_priced_code_p_purchases():
+    xml = """<ownershipDocument>
+      <reportingOwner><reportingOwnerId><rptOwnerName>Jane Insider</rptOwnerName></reportingOwnerId></reportingOwner>
+      <nonDerivativeTable>
+        <nonDerivativeTransaction>
+          <transactionDate><value>2024-03-18</value></transactionDate>
+          <transactionCoding><transactionCode>P</transactionCode></transactionCoding>
+          <transactionAmounts>
+            <transactionShares><value>10000</value></transactionShares>
+            <transactionPricePerShare><value>1.25</value></transactionPricePerShare>
+          </transactionAmounts>
+          <ownershipNature><directOrIndirectOwnership><value>D</value></directOrIndirectOwnership></ownershipNature>
+        </nonDerivativeTransaction>
+        <nonDerivativeTransaction>
+          <transactionCoding><transactionCode>M</transactionCode></transactionCoding>
+          <transactionAmounts><transactionShares><value>5000</value></transactionShares><transactionPricePerShare><value>0.50</value></transactionPricePerShare></transactionAmounts>
+          <ownershipNature><directOrIndirectOwnership><value>D</value></directOrIndirectOwnership></ownershipNature>
+        </nonDerivativeTransaction>
+        <nonDerivativeTransaction>
+          <transactionCoding><transactionCode>P</transactionCode></transactionCoding>
+          <transactionAmounts><transactionShares><value>20000</value></transactionShares><transactionPricePerShare><value>1.10</value></transactionPricePerShare></transactionAmounts>
+          <ownershipNature><directOrIndirectOwnership><value>I</value></directOrIndirectOwnership></ownershipNature>
+        </nonDerivativeTransaction>
+      </nonDerivativeTable>
+    </ownershipDocument>"""
+    from pal.catalyst.classify import needs_text
+
+    detections = classify_filing("4", "", xml)
+    assert needs_text("4")
+    assert len(detections) == 1
+    assert detections[0].type == "insider.open_market_purchase"
+    assert "Jane Insider" in detections[0].evidence
+    assert "10000.0 shares at $1.2500" in detections[0].evidence
+    assert "5000.0 shares" not in detections[0].evidence
+    assert "20000.0 shares" not in detections[0].evidence
+
+
+def test_form4_without_priced_direct_purchase_is_not_an_insider_buy():
+    xml = """<ownershipDocument><nonDerivativeTable>
+      <nonDerivativeTransaction>
+        <transactionCoding><transactionCode>M</transactionCode></transactionCoding>
+        <transactionAmounts><transactionShares><value>1000</value></transactionShares><transactionPricePerShare><value>1.00</value></transactionPricePerShare></transactionAmounts>
+        <ownershipNature><directOrIndirectOwnership><value>D</value></directOrIndirectOwnership></ownershipNature>
+      </nonDerivativeTransaction>
+    </nonDerivativeTable></ownershipDocument>"""
+    assert classify_filing("4", "", xml) == []
