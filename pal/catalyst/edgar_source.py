@@ -11,6 +11,7 @@ import re
 from datetime import datetime, timezone
 
 from pal.catalyst.classify import (
+    base_form,
     classify_filing,
     needs_text,
     parse_items,
@@ -200,6 +201,7 @@ class EdgarFilingSource:
             cik=int(cik),
             form=row.form or None,
             items=parse_items(row.items),
+            details=detection.details,
         )
 
     def _text_for(self, cik: int, ticker: str, row: FilingRow,
@@ -211,7 +213,7 @@ class EdgarFilingSource:
             if raw is None:
                 warnings.append(f"{ticker} {row.accession}: no filing text available")
                 return None
-            return visible_text(raw)
+            return raw if base_form(row.form) == "4" else visible_text(raw)
         if not self.fetch_text or self.edgar is None:
             if not self._cap_warned:
                 warnings.append(
@@ -239,7 +241,8 @@ class EdgarFilingSource:
             warnings.append(
                 f"{ticker} {row.accession}: filing text unavailable: {exc}")
             return None
-        return visible_text(blob.decode("utf-8", errors="replace"))
+        decoded = blob.decode("utf-8", errors="replace")
+        return decoded if base_form(row.form) == "4" else visible_text(decoded)
 
     def _mapping(self) -> dict[str, int]:
         if self.ticker_cik is not None:
