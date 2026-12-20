@@ -181,10 +181,24 @@ def create_app(db: Database, settings: Settings) -> Flask:
             "risk": dashboard.risk_monitoring,
             "data": dashboard.data_status,
             "ldms": dashboard.ldms,
+            "prebreakout": dashboard.prebreakout,
+            "qqq_options": dashboard.qqq_options,
         }.get(section)
         if fn is None:
             return jsonify({"error": "unknown section"}), 404
         return jsonify(fn())
+
+    # -- QQQ options research --------------------------------------------
+    @app.get("/api/qqq-options")
+    @require_auth
+    def qqq_options_snapshot():
+        return jsonify(dashboard.qqq_options())
+
+    # -- pre-breakout research -------------------------------------------
+    @app.get("/api/prebreakout")
+    @require_auth
+    def prebreakout_snapshot():
+        return jsonify(dashboard.prebreakout())
 
     # -- LDMS ------------------------------------------------------------
     @app.get("/api/ldms")

@@ -38,3 +38,8 @@ htmlcov/
 # agent scratch/memory (belongs to the host workspace, not this repo)
 .openhands/
 .agent_tmp/
+
+# large local research caches (re-derivable; never commit)
+data/**/*.pkl
+data/**/*.parquet
+data/prebreakout/fetch_meta.csv

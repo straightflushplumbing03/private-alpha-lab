@@ -30,7 +30,7 @@ packages = [
     "pal", "pal.db", "pal.security", "pal.data", "pal.features",
     "pal.strategies", "pal.backtest", "pal.discovery", "pal.experiments",
     "pal.paper", "pal.ranking", "pal.scanner", "pal.api", "pal.catalyst", "pal.ldms",
-    "pal.quantum", "pal.prebreakout",
+    "pal.quantum", "pal.prebreakout", "pal.qqq_options",
 ]
 
 [tool.setuptools.package-data]
