@@ -118,26 +118,100 @@ def _slice_panel(panel: pd.DataFrame, bounds: tuple[str, str]) -> pd.DataFrame:
     return panel[(d >= lo) & (d <= hi)]
 
 
+def _block_bootstrap_comparison(
+    panel: pd.DataFrame,
+    scores: pd.Series,
+    *,
+    quantile: float = 0.9,
+    n_boot: int = 400,
+    seed: int = 7,
+) -> tuple[float, float, float, float]:
+    """Compare top-score hit rate with the rest using date-block resampling.
+
+    All symbols from a session stay together, and contiguous date blocks are
+    resampled at least as long as the outcome horizon. This preserves common
+    market shocks and reduces the false precision caused by overlapping
+    forward-return labels. The interval is for (top hit rate - rest hit rate).
+    """
+    frame = pd.DataFrame({
+        "as_of": panel["as_of"].astype(str).to_numpy(),
+        "score": scores.to_numpy(dtype=float),
+        "hit": panel["hit"].astype(bool).to_numpy(),
+    }).replace([np.inf, -np.inf], np.nan).dropna()
+    if frame.empty:
+        return float("nan"), float("nan"), float("nan"), float("nan")
+
+    dates = np.array(sorted(frame["as_of"].unique()))
+    if len(dates) < 20:
+        return float("nan"), float("nan"), float("nan"), float("nan")
+
+    horizon = 20
+    if "horizon" in panel.columns:
+        observed = pd.to_numeric(panel["horizon"], errors="coerce").dropna()
+        if not observed.empty:
+            horizon = max(1, int(observed.max()))
+    block = min(horizon, len(dates))
+    groups = {d: np.flatnonzero(frame["as_of"].to_numpy() == d) for d in dates}
+    rng = np.random.default_rng(seed)
+
+    def difference(indices: np.ndarray) -> float:
+        sample = frame.iloc[indices]
+        if sample.empty:
+            return float("nan")
+        threshold = sample["score"].quantile(quantile)
+        top_mask = sample["score"] >= threshold
+        if not top_mask.any() or top_mask.all():
+            return float("nan")
+        return float(sample.loc[top_mask, "hit"].mean()
+                     - sample.loc[~top_mask, "hit"].mean())
+
+    observed = difference(np.arange(len(frame)))
+    if not np.isfinite(observed):
+        return observed, float("nan"), float("nan"), float("nan")
+
+    boot = []
+    for _ in range(n_boot):
+        selected = []
+        while len(selected) < len(dates):
+            first = int(rng.integers(0, len(dates)))
+            selected.extend(dates[first:first + block].tolist())
+        row_ids = [groups[d] for d in selected[:len(dates)]]
+        sample_indices = np.concatenate(row_ids) if row_ids else np.array([], dtype=int)
+        value = difference(sample_indices)
+        if np.isfinite(value):
+            boot.append(value)
+
+    if len(boot) < max(100, n_boot // 2):
+        return observed, float("nan"), float("nan"), float("nan")
+    values = np.asarray(boot, dtype=float)
+    low, high = np.percentile(values, [2.5, 97.5])
+    # Center the bootstrap distribution at zero for a two-sided null test.
+    centered = values - observed
+    p = (np.count_nonzero(np.abs(centered) >= abs(observed)) + 1) / (len(values) + 1)
+    return observed, float(low), float(high), float(p)
+
+
 def _top_quantile_eval(panel: pd.DataFrame, scores: pd.Series, name: str,
                        quantile: float = 0.9) -> SliceResult:
     df = pd.DataFrame({"score": scores.to_numpy(), "hit": panel["hit"].astype(bool).to_numpy()})
-    df = df.dropna()
+    df = df.replace([np.inf, -np.inf], np.nan).dropna()
     if df.empty:
         return SliceResult(name, 0, 0, 0, 0, 0, float("nan"), float("nan"), float("nan"))
     thr = df["score"].quantile(quantile)
     top = df[df["score"] >= thr]
+    rest = df[df["score"] < thr]
     base = float(df["hit"].mean())
     top_rate = float(top["hit"].mean()) if len(top) else 0.0
-    _, ci_low, ci_high = _bootstrap_ci(top["hit"].to_numpy(dtype=float))
-    _, p = _two_prop_z(int(top["hit"].sum()), len(top),
-                       int(df["hit"].sum()) - int(top["hit"].sum()),
-                       len(df) - len(top))
+    _, ci_low, ci_high, p = _block_bootstrap_comparison(
+        panel, scores, quantile=quantile,
+    )
     return SliceResult(
         name=name, n=len(df), base_rate=round(base, 4),
         top_quantile_n=len(top), top_quantile_rate=round(top_rate, 4),
         lift=round(top_rate / base, 3) if base else 0.0,
-        ci_low=round(ci_low, 4), ci_high=round(ci_high, 4),
-        p_value=round(p, 5) if p == p else float("nan"),
+        ci_low=round(ci_low, 4) if np.isfinite(ci_low) else float("nan"),
+        ci_high=round(ci_high, 4) if np.isfinite(ci_high) else float("nan"),
+        p_value=round(p, 5) if np.isfinite(p) else float("nan"),
     )
 
 
@@ -152,6 +226,10 @@ def net_return_benchmark(panel: pd.DataFrame, scores: pd.Series, *,
     if "terminal_return" not in panel.columns:
         return {"available": False,
                 "reason": "terminal_return not in panel; net return not computed"}
+    if "horizon" in panel.columns:
+        observed_horizons = pd.to_numeric(panel["horizon"], errors="coerce").dropna()
+        if not observed_horizons.empty:
+            horizon = int(observed_horizons.max())
     df = pd.DataFrame({
         "score": scores.to_numpy(),
         "ret": panel["terminal_return"].to_numpy(dtype=float),
@@ -268,6 +346,11 @@ def validate(
         rep.benchmarks.append({"name": "net_return_test",
                                **net_return_benchmark(sub, sc)})
 
+    # The interval and p-value above are based on contiguous date blocks,
+    # with all symbols from each date kept together and block length >= label horizon.
+    rep.notes.append("uncertainty uses horizon-aware date-block bootstrap; "
+                     "CI is top-minus-rest hit-rate difference")
+
     # Multiple-testing: required p scales with trials searched.
     adj_alpha = alpha / max(n_trials, 1)
     test_res = next((s for s in rep.slices if s.name == "test"), None)
@@ -283,10 +366,16 @@ def validate(
             fails.append(f"test lift {test_res.lift} < {min_lift}")
         if test_res.top_quantile_n < min_top_n:
             fails.append(f"test top-quantile n {test_res.top_quantile_n} < {min_top_n}")
-        if test_res.p_value == test_res.p_value and test_res.p_value > adj_alpha:
-            fails.append(f"test p {test_res.p_value} > multiple-testing alpha {adj_alpha:.5f}")
-        if val_res.p_value == val_res.p_value and val_res.p_value > alpha:
-            fails.append(f"validation p {val_res.p_value} > {alpha}")
+        if not np.isfinite(test_res.p_value):
+            fails.append("test clustered p-value unavailable")
+        elif test_res.p_value > adj_alpha:
+            fails.append(f"test clustered p {test_res.p_value} > multiple-testing alpha {adj_alpha:.5f}")
+        if not np.isfinite(val_res.p_value):
+            fails.append("validation clustered p-value unavailable")
+        elif val_res.p_value > alpha:
+            fails.append(f"validation clustered p {val_res.p_value} > {alpha}")
+        if not np.isfinite(test_res.ci_low) or test_res.ci_low <= 0:
+            fails.append("test top-minus-rest confidence interval does not establish positive lift")
         # consistency: validation and test lifts must agree in direction and be close
         if test_res.lift and val_res.lift:
             ratio = max(test_res.lift, val_res.lift) / max(min(test_res.lift, val_res.lift), 1e-9)
@@ -309,7 +398,7 @@ def validate(
     if fails:
         rep.verdict = "rejected"
         rep.reasons.extend(fails)
-        rep.rejected.append({"model": model.name, "reasons": fails})
+        rep.rejected.append({"model": name, "reasons": fails})
     else:
         rep.verdict = "validated"
         rep.reasons.append("passed all validation gates")

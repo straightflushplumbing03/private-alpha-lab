@@ -83,6 +83,19 @@ Form or 8-K item, with no extra guess:
 | 8-K item 3.01, Form 25 | `delisting` |
 | 8-K item 3.02 | `offering.unregistered`, or `offering.pipe` / `offering.private_placement` when the text says so |
 | 8-K item 5.02 | `management_change` |
+| Form 4 non-derivative transaction code P, positive shares/price, direct ownership | `insider.open_market_purchase` |
+
+Form 4 is parsed from its original XML. Option exercises (code M), awards,
+indirect ownership, missing prices and zero-share rows do not qualify. SEC code
+P means **open-market or private purchase**; the parser does not claim it can
+distinguish the two. Each event retains the reporting owner, transaction date,
+shares, price, accession and source URL in structured details.
+
+`pal.catalyst.insider.cluster_insider_purchases` groups Form 4 events when at
+least two distinct reporting owners and two distinct accessions show direct
+code-P purchases within the configured date window and price tolerance. A
+cluster is an alert for review, not proof of exchange-market buying or a buy
+recommendation.
 
 Phrases, and only on 8-K, 424B, POS AM, or a headline. A shelf registration is
 not retyped from its own boilerplate:
@@ -103,8 +116,8 @@ not retyped from its own boilerplate:
 
 An 8-K whose only items are 1.01, 3.03, 5.03, 7.01, or 8.01 is emitted only
 when the text matches one of those phrases. Otherwise it is a rejection
-(`insufficient_evidence`), not a catalyst. A 10-K, Form 4, or other form with
-no rule is ignored.
+(`insufficient_evidence`), not a catalyst. A 10-K or other form with no rule
+is ignored. Form 4 is handled only by the narrow transaction-code-P rule above.
 
 ## Timestamps
 

@@ -262,3 +262,57 @@ def test_scan_produces_explained_signals(bars):
         assert sig.reasons  # every signal explains itself
         assert sig.invalidation
         assert sig.risks
+
+
+
+def test_validate_rejects_precomputed_scores_without_model():
+    """A rejected single-feature candidate must be reportable without a model."""
+    rng = np.random.default_rng(17)
+    n = 6000
+    dates = pd.date_range("2021-11-01", periods=400).strftime("%Y-%m-%d")
+    panel = pd.DataFrame({
+        "symbol": "A", "as_of": rng.choice(dates, n),
+        "hit": rng.random(n) < 0.1,
+        "terminal_return": rng.normal(0, 0.2, n),
+        "entry_close": 2.0,
+    })
+    scores = pd.Series(rng.normal(0, 1, n), index=panel.index)
+    rep = validate(panel, scores=scores, min_lift=1.25, n_trials=5)
+    assert rep.verdict == "rejected"
+    assert rep.rejected
+    assert rep.rejected[0]["model"] == "precomputed"
+
+
+
+def test_build_panel_carries_outcome_metadata_without_feature_leakage(bars):
+    outcomes = label_all(bars)
+    panel = build_panel(bars, outcomes, label="up30_5d")
+    assert {"horizon", "target_pct", "entry_close", "terminal_return"}.issubset(panel.columns)
+    model = train_score(panel, top_k=100)
+    accepted = set(model.accepted_features())
+    assert not accepted.intersection({
+        "horizon", "target_pct", "entry_close", "terminal_return",
+        "max_favorable", "max_adverse", "days_to_hit",
+        "max_drawdown_after", "n_forward",
+    })
+
+
+def test_block_bootstrap_preserves_date_clusters_and_horizon():
+    from pal.prebreakout.validation import _block_bootstrap_comparison
+
+    rng = np.random.default_rng(23)
+    dates = pd.bdate_range("2022-01-03", periods=160).strftime("%Y-%m-%d")
+    rows = []
+    for date in dates:
+        market_shock = rng.random() < 0.1
+        for symbol in range(8):
+            signal = rng.normal()
+            hit = (signal > 0.8) or market_shock
+            rows.append({"as_of": date, "hit": hit, "score": signal,
+                         "horizon": 10})
+    panel = pd.DataFrame(rows)
+    scores = panel["score"]
+    diff, low, high, p = _block_bootstrap_comparison(panel, scores, n_boot=250)
+    assert diff > 0
+    assert low <= diff <= high
+    assert 0 <= p <= 1
