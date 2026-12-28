@@ -22,7 +22,8 @@ def _snapshot():
         "premarket_volume": 1_200_000,
         "change_pct": 12.0,
         "vwap": 1.00,
-        "ma_values": {"9": 1.005, "20": 1.0},
+        "ma_kind": "ema",
+        "ma_values": {"ema_9": 1.005, "ema_20": 1.0},
     }
 
 
