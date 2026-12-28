@@ -172,7 +172,9 @@ def score_apex_snapshot(
     add("vwap", vwap, vwap_points, "Last price above session VWAP")
 
     ma = snapshot.get("ma_values") or {}
-    ma9, ma20 = _number(ma.get("9")), _number(ma.get("20"))
+    ma_kind = str(snapshot.get("ma_kind") or "ema").lower()
+    ma9 = _number(ma.get(f"{ma_kind}_9", ma.get("9")))
+    ma20 = _number(ma.get(f"{ma_kind}_20", ma.get("20")))
     if price is None or ma9 is None or ma20 is None:
         add("trend", None, None, "EMA 9/20 and last price required")
     else:
